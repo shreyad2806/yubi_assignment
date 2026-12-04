@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 from pathlib import Path
 
@@ -61,20 +62,7 @@ async def _list_public_tables(database_url: str) -> set[str]:
         await engine.dispose()
 
 
-async def test_alembic_upgrade_downgrade_and_no_autogenerate_drift() -> None:
-    """Fresh upgrade, downgrade to base, re-upgrade, and schema diff must all succeed cleanly."""
-    cfg = _alembic_config()
-    database_url = cfg.get_main_option("sqlalchemy.url")
-    assert database_url is not None
-
-    # Ensure clean base first, then upgrade to head.
-    command.downgrade(cfg, "base")
-    assert await _list_public_tables(database_url) == set()
-
-    command.upgrade(cfg, "head")
-    assert await _list_public_tables(database_url) == EXPECTED_TABLES
-
-    # Verify alembic_version points to expected revision.
+async def _verify_revision_indexes_and_no_drift(database_url: str) -> None:
     engine = create_async_engine(database_url)
     try:
         async with engine.connect() as conn:
@@ -83,7 +71,6 @@ async def test_alembic_upgrade_downgrade_and_no_autogenerate_drift() -> None:
             ).scalar_one()
             assert rev == EXPECTED_REVISION
 
-            # Verify partial queue index and partial unique indexes exist.
             idx_rows = (
                 await conn.execute(
                     text(
@@ -98,7 +85,6 @@ async def test_alembic_upgrade_downgrade_and_no_autogenerate_drift() -> None:
             assert "uq_calls_workspace_external_call_id" in index_map
             assert "uq_agents_workspace_external_agent_id" in index_map
 
-            # Verify Alembic autogenerate detects no unintended schema differences.
             def _compare(sync_conn):
                 mc = MigrationContext.configure(
                     sync_conn,
@@ -111,9 +97,23 @@ async def test_alembic_upgrade_downgrade_and_no_autogenerate_drift() -> None:
     finally:
         await engine.dispose()
 
-    # Verify downgrade reverses cleanly and re-upgrade restores all 14 tables.
+
+def test_alembic_upgrade_downgrade_and_no_autogenerate_drift() -> None:
+    """Fresh upgrade, downgrade to base, re-upgrade, and schema diff must all succeed cleanly."""
+    cfg = _alembic_config()
+    database_url = cfg.get_main_option("sqlalchemy.url")
+    assert database_url is not None
+
     command.downgrade(cfg, "base")
-    assert await _list_public_tables(database_url) == set()
+    assert asyncio.run(_list_public_tables(database_url)) == set()
 
     command.upgrade(cfg, "head")
-    assert await _list_public_tables(database_url) == EXPECTED_TABLES
+    assert asyncio.run(_list_public_tables(database_url)) == EXPECTED_TABLES
+
+    asyncio.run(_verify_revision_indexes_and_no_drift(database_url))
+
+    command.downgrade(cfg, "base")
+    assert asyncio.run(_list_public_tables(database_url)) == set()
+
+    command.upgrade(cfg, "head")
+    assert asyncio.run(_list_public_tables(database_url)) == EXPECTED_TABLES
