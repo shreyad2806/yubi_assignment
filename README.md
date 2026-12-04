@@ -59,7 +59,7 @@ Python 3.12 + FastAPI, Pydantic models, PostgreSQL for durable records, and Redi
 
 ## Local development
 
-Frontend setup instructions will be added with the first frontend implementation. Backend run instructions will be added when the API is implemented.
+Frontend: see [apps/web/README.md](apps/web/README.md) (`cd apps/web && npm install && npm run dev`). Backend run instructions will be added when the API is implemented.
 
 ## Engineering principles
 
@@ -74,7 +74,7 @@ Frontend setup instructions will be added with the first frontend implementation
 
 - [x] Repository initialized
 - [x] Architecture and frontend brief
-- [ ] Frontend implementation
+- [x] Frontend implementation (demo data, no backend)
 - [ ] Backend API and domain models
 - [ ] Evaluation engine and invariant suite
 - [ ] Benchmarks and submission report
