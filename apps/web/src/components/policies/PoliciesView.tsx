@@ -1,232 +1,41 @@
 "use client";
-
 import * as React from "react";
-import type { ColumnDef } from "@tanstack/react-table";
-import { Lock, Plus, Sparkles } from "lucide-react";
-import type { Policy } from "@/lib/types";
-import { useDemo } from "@/components/DemoState";
-import { DataTable } from "@/components/DataTable";
+import { voiceguardApi } from "@/lib/api";
+import { useAsync } from "@/lib/useAsync";
 import { PageHeader } from "@/components/shell/PageHeader";
-import { Button } from "@/components/ui/Button";
-import { Card } from "@/components/ui/Card";
-import { Modal } from "@/components/ui/Modal";
-import { ModePill, Pill, SeverityBadge } from "@/components/ui/badges";
-import { FilterChip, Select, SearchInput, Switch } from "@/components/ui/fields";
-import { EmptyState } from "@/components/ui/states";
-import { PolicyDetail } from "./PolicyDetail";
-import { PolicyForm } from "./PolicyForm";
-import type { PolicyFormOutput, PolicyFormValues } from "@/lib/policy-schema";
-import { formatDate } from "@/lib/utils";
-import { NOW_ISO } from "@/lib/mock-data/policies";
-
-function nextVersion(v: string) {
-  return `v${Number(v.replace("v", "")) + 1}`;
-}
+import { Card, CardHeader } from "@/components/ui/Card";
+import { ErrorState, EmptyState, Skeleton } from "@/components/ui/states";
 
 export function PoliciesView() {
-  const { policies, upsertPolicy, togglePolicy, toast } = useDemo();
-  const [q, setQ] = React.useState("");
-  const [mode, setMode] = React.useState("");
-  const [detailId, setDetailId] = React.useState<string | null>(null);
-  const [editing, setEditing] = React.useState<Policy | "new" | null>(null);
-  const [confirmDisable, setConfirmDisable] = React.useState<Policy | null>(null);
-
-  const rows = React.useMemo(
-    () => policies.filter((p) => (!mode || p.mode === mode) && (!q || `${p.id} ${p.name} ${p.category}`.toLowerCase().includes(q.toLowerCase()))),
-    [policies, mode, q],
-  );
-  const detail = policies.find((p) => p.id === detailId) ?? null;
-
-  const columns = React.useMemo<ColumnDef<Policy, unknown>[]>(
-    () => [
-      { id: "id", accessorKey: "id", header: "Policy ID", cell: ({ row }) => <span className="font-mono text-xs font-medium text-accent-strong">{row.original.id}</span> },
-      {
-        id: "name",
-        accessorKey: "name",
-        header: "Name",
-        cell: ({ row }) => (
-          <span className="font-medium text-ink">
-            {row.original.name}
-            {row.original.localDraft ? <span className="ml-2 align-middle"><Pill tone="warn">Local draft · not persisted</Pill></span> : null}
-          </span>
-        ),
-      },
-      { id: "category", accessorKey: "category", header: "Category" },
-      { id: "mode", accessorKey: "mode", header: "Enforcement", cell: ({ row }) => <ModePill mode={row.original.mode} /> },
-      {
-        id: "severity",
-        accessorFn: (p) => ({ critical: 4, high: 3, medium: 2, low: 1 })[p.severity],
-        header: "Severity",
-        cell: ({ row }) => <SeverityBadge severity={row.original.severity} />,
-      },
-      { id: "version", accessorKey: "version", header: "Version", cell: ({ row }) => <span className="font-mono text-xs">{row.original.version}</span> },
-      {
-        id: "enabled",
-        accessorKey: "enabled",
-        header: "Enabled",
-        cell: ({ row }) => (
-          <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} className="inline-flex items-center gap-2">
-            <Switch
-              checked={row.original.enabled}
-              label={`${row.original.enabled ? "Disable" : "Enable"} ${row.original.name}`}
-              onChange={(v) => {
-                if (!v && row.original.mode === "hard_invariant") setConfirmDisable(row.original);
-                else {
-                  togglePolicy(row.original.id, v);
-                  toast(`${row.original.name} ${v ? "enabled" : "disabled"} locally — not persisted, backend not connected.`);
-                }
-              }}
-            />
-            <span className="text-xs text-ink-3">{row.original.enabled ? "On" : "Off"}</span>
-          </span>
-        ),
-      },
-      { id: "updatedAt", accessorKey: "updatedAt", header: "Last updated", cell: ({ row }) => <span className="tnum whitespace-nowrap">{formatDate(row.original.updatedAt)}</span> },
-    ],
-    [toast, togglePolicy],
-  );
-
-  const save = (values: PolicyFormValues) => {
-    const v = values as PolicyFormOutput;
-    const existing = editing && editing !== "new" ? editing : null;
-    const version = existing ? nextVersion(existing.version) : "v1";
-    const id = existing?.id ?? `POL-${String(policies.length + 1).padStart(3, "0")}`;
-    const now = NOW_ISO;
-    const policy: Policy = {
-      id,
-      name: v.name,
-      category: v.category,
-      mode: v.mode,
-      severity: v.severity,
-      version,
-      enabled: v.enabled,
-      updatedAt: now,
-      description: v.description,
-      rationale: v.rationale,
-      channels: existing?.channels ?? ["inbound", "outbound", "web"],
-      scopeNote: v.scopeNote,
-      rule: v.mode === "hard_invariant" ? { kind: "deterministic", ruleId: v.ruleId, expression: v.expression } : { kind: "semantic", promptVersion: v.promptVersion, reviewThreshold: v.reviewThreshold },
-      requiredEvidence: v.requiredEvidence.split("\n").map((l) => l.trim()).filter(Boolean),
-      failClosed: v.failClosed,
-      history: [...(existing?.history ?? []), { version, effectiveFrom: now, author: "s.desai@northwind.example", summary: existing ? "Edited locally (not persisted)." : "Created locally (not persisted)." }],
-      localDraft: true,
-    };
-    upsertPolicy(policy);
-    setEditing(null);
-    setDetailId(id);
-    toast(`${policy.name} saved as ${version} locally. Not persisted — backend not connected; nothing was deployed.`);
-  };
-
-  const editMode = editing && editing !== "new";
-
-  return (
-    <>
-      <PageHeader
-        title="Policies"
-        description="Versioned safety and compliance policies · edits are local only"
-        actions={
-          <Button variant="primary" onClick={() => setEditing("new")}>
-            <Plus className="size-4" aria-hidden /> New policy
-          </Button>
-        }
-      />
-      <div className="mb-4 grid gap-3 sm:grid-cols-2">
-        <div className="rounded-lg border border-accent-line bg-accent-soft/60 px-3.5 py-2.5 text-[13px] text-ink-2">
-          <p className="flex items-center gap-1.5 font-semibold text-accent-strong"><Lock className="size-3.5" aria-hidden /> Hard invariants</p>
-          Deterministic checks. Cannot be downgraded by model output. Inability to evaluate is recorded as an error, never a pass.
-        </div>
-        <div className="rounded-lg border border-line bg-surface px-3.5 py-2.5 text-[13px] text-ink-2">
-          <p className="flex items-center gap-1.5 font-semibold text-ink"><Sparkles className="size-3.5" aria-hidden /> Semantic review</p>
-          Model-assisted. Can produce needs_review and must cite evidence. A timeout or invalid response is never a pass.
-        </div>
-      </div>
-      <Card>
-        <div className="flex flex-wrap items-center gap-2 border-b border-line p-3">
-          <SearchInput label="Search policies" placeholder="Search ID, name or category…" value={q} onChange={setQ} className="w-full sm:w-72" />
-          <Select label="Enforcement mode" value={mode} onChange={setMode} placeholder="All enforcement modes" className="w-full sm:w-56" options={[{ value: "hard_invariant", label: "Hard invariant" }, { value: "semantic_review", label: "Semantic review" }]} />
-          {mode ? <FilterChip label={mode === "hard_invariant" ? "Hard invariant" : "Semantic review"} onRemove={() => setMode("")} /> : null}
-        </div>
-        <DataTable
-          caption="Policies"
-          columns={columns}
-          data={rows}
-          getRowId={(p) => p.id}
-          rowLabel={(p) => `Open policy ${p.name}`}
-          onRowClick={(p) => setDetailId(p.id)}
-          selectedId={detailId}
-          pageSize={10}
-          minWidth={980}
-          empty={<EmptyState title="No policies match" description="Adjust the search or enforcement filter." action={<Button onClick={() => { setQ(""); setMode(""); }}>Clear filters</Button>} />}
-        />
-      </Card>
-
-      <Modal
-        open={!!detail && !editing}
-        onClose={() => setDetailId(null)}
-        variant="drawer"
-        title={detail?.name ?? ""}
-        description={detail ? `${detail.id} · ${detail.version}` : undefined}
-        footer={
-          detail ? (
-            <>
-              <Button onClick={() => setDetailId(null)}>Close</Button>
-              <Button variant="primary" onClick={() => setEditing(detail)}>
-                Edit policy
-              </Button>
-            </>
-          ) : undefined
-        }
-      >
-        {detail ? <PolicyDetail policy={detail} /> : null}
-      </Modal>
-
-      <Modal
-        open={!!editing}
-        onClose={() => setEditing(null)}
-        variant="drawer"
-        title={editMode ? `Edit ${(editing as Policy).name}` : "New policy"}
-        description={editMode ? `Saving creates ${nextVersion((editing as Policy).version)} locally.` : "Define a new policy. It will not be deployed."}
-        footer={
-          <>
-            <Button onClick={() => setEditing(null)}>Cancel</Button>
-            <Button variant="primary" type="submit" form="policy-form">
-              Save locally
-            </Button>
-          </>
-        }
-      >
-        {editing ? <PolicyForm key={editMode ? (editing as Policy).id : "new"} formId="policy-form" initial={editMode ? (editing as Policy) : undefined} onSubmit={save} /> : null}
-      </Modal>
-
-      <Modal
-        open={!!confirmDisable}
-        onClose={() => setConfirmDisable(null)}
-        title="Disable a hard invariant?"
-        description={confirmDisable ? `${confirmDisable.name} (${confirmDisable.id})` : undefined}
-        footer={
-          <>
-            <Button onClick={() => setConfirmDisable(null)} data-autofocus>
-              Keep enabled
-            </Button>
-            <Button
-              variant="danger"
-              onClick={() => {
-                if (confirmDisable) {
-                  togglePolicy(confirmDisable.id, false);
-                  toast(`${confirmDisable.name} disabled locally — not persisted, backend not connected.`);
-                }
-                setConfirmDisable(null);
-              }}
-            >
-              Disable locally
-            </Button>
-          </>
-        }
-      >
-        <p className="text-sm text-ink-2">
-          Hard invariants guard against critical safety and compliance failures. Disabling it here only affects this browser session; in production this action would require elevated permissions and be written to the audit log.
-        </p>
-      </Modal>
-    </>
-  );
+ const [search,setSearch]=React.useState(""); const [status,setStatus]=React.useState("");
+ const [selected,setSelected]=React.useState<string|null>(null);
+ const [creating,setCreating]=React.useState(false);
+ const [name,setName]=React.useState(""); const [category,setCategory]=React.useState("Conduct");
+ const [severity,setSeverity]=React.useState("high"); const [phrase,setPhrase]=React.useState("");
+ const [busy,setBusy]=React.useState(false); const [actionError,setActionError]=React.useState("");
+ const {data,error,isLoading,reload}=useAsync(()=>voiceguardApi.policies({limit:100,offset:0,search:search||undefined,status:status||undefined}),[search,status]);
+ const detail=useAsync(()=>selected?voiceguardApi.policy(selected):Promise.resolve(null),[selected]);
+ const save=async(e:React.FormEvent)=>{e.preventDefault();setBusy(true);setActionError("");try{
+   const rules={invariants:[{id:"REQUIRED-PHRASE",type:"deterministic",severity,condition:{operator:"must_contain",phrase}}]};
+   const created=await voiceguardApi.createPolicy({name,category,description:"Created from the VoiceGuard console.",initial_version:{rules,severity,evaluation_mode:"deterministic",version_label:"v1",change_summary:"Initial policy version"}});
+   setCreating(false);setName("");setPhrase("");setSelected(created.id);reload();
+ }catch(err){setActionError(err instanceof Error?err.message:"Policy creation failed.");}finally{setBusy(false);}};
+ const mutate=async(kind:"activate"|"archive")=>{if(!selected)return;setBusy(true);setActionError("");try{if(kind==="activate")await voiceguardApi.activatePolicy(selected);else await voiceguardApi.archivePolicy(selected,"Archived from the VoiceGuard console.");reload();}catch(err){setActionError(err instanceof Error?err.message:"Policy update failed.");}finally{setBusy(false);}};
+ return <><PageHeader title="Policies" description="Workspace policies and immutable published versions" actions={<button onClick={()=>setCreating(v=>!v)} className="rounded-md bg-accent px-3 py-2 text-sm font-medium text-white">{creating?"Cancel":"Create deterministic policy"}</button>}/>
+ {creating?<Card className="mb-4"><CardHeader title="Create deterministic policy" description="Creates and audits a new version-1 policy in this workspace."/><form onSubmit={save} className="grid gap-3 p-4 sm:grid-cols-2">
+ <label className="text-xs text-ink-3">Policy name<input required minLength={3} value={name} onChange={e=>setName(e.target.value)} className="mt-1 block w-full rounded border border-line bg-surface px-3 py-2 text-sm"/></label>
+ <label className="text-xs text-ink-3">Category<input required value={category} onChange={e=>setCategory(e.target.value)} className="mt-1 block w-full rounded border border-line bg-surface px-3 py-2 text-sm"/></label>
+ <label className="text-xs text-ink-3">Severity<select value={severity} onChange={e=>setSeverity(e.target.value)} className="mt-1 block w-full rounded border border-line bg-surface px-3 py-2 text-sm">{["critical","high","medium","low"].map(x=><option key={x}>{x}</option>)}</select></label>
+ <label className="text-xs text-ink-3">Required phrase<input required minLength={1} value={phrase} onChange={e=>setPhrase(e.target.value)} placeholder="phrase the agent must include" className="mt-1 block w-full rounded border border-line bg-surface px-3 py-2 text-sm"/></label>
+ {actionError?<p role="alert" className="sm:col-span-2 text-sm text-crit">{actionError}</p>:null}
+ <div className="sm:col-span-2"><button disabled={busy} className="rounded-md bg-accent px-3 py-2 text-sm font-medium text-white disabled:opacity-50">{busy?"Saving…":"Create policy"}</button></div>
+ </form></Card>:null}
+ <Card><div className="flex flex-wrap gap-3 border-b border-line p-3"><label className="text-xs text-ink-3">Search<input className="mt-1 block rounded border border-line bg-surface px-3 py-2 text-sm" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Policy name or key"/></label><label className="text-xs text-ink-3">Status<select className="mt-1 block rounded border border-line bg-surface px-3 py-2 text-sm" value={status} onChange={e=>setStatus(e.target.value)}><option value="">All</option><option value="active">Active</option><option value="archived">Archived</option><option value="draft">Draft</option></select></label></div>
+ {error?<ErrorState title="Couldn't load policies" description={error.message} onRetry={reload}/>:!data?<div className="p-4"><Skeleton className="h-48"/></div>:!data.items.length?<EmptyState title="No policies in this workspace"/>:
+ <div className="overflow-x-auto"><table className="w-full min-w-[700px] text-left text-sm"><thead><tr className="border-b border-line text-xs text-ink-3"><th className="p-3">Policy</th><th className="p-3">Key</th><th className="p-3">Category</th><th className="p-3">Status</th><th className="p-3">Current version</th><th className="p-3">Updated</th></tr></thead><tbody>{data.items.map(p=><tr key={p.id} className={`border-b border-line ${selected===p.id?"bg-subtle":""}`}><td className="p-3"><button className="text-left font-medium text-accent-strong hover:underline" onClick={()=>setSelected(p.id)}>{p.name}</button></td><td className="p-3 font-mono text-xs">{p.policy_key}</td><td className="p-3">{p.category}</td><td className="p-3">{p.status}</td><td className="p-3">{p.current_version_number??"—"}</td><td className="p-3">{new Date(p.updated_at).toLocaleString()}</td></tr>)}</tbody></table></div>}
+ </Card>
+ {selected?<Card className="mt-4"><CardHeader title="Policy details" description={selected}/>
+ {detail.error?<ErrorState title="Couldn't load policy details" description={detail.error.message} onRetry={detail.reload}/>:detail.isLoading||!detail.data?<div className="p-4"><Skeleton className="h-24"/></div>:<div className="space-y-3 p-4"><div className="flex flex-wrap gap-2"><span className="rounded bg-subtle px-2 py-1 text-xs">{detail.data.status}</span>{detail.data.current_version?<span className="rounded bg-subtle px-2 py-1 text-xs">v{detail.data.current_version.version_number} · {detail.data.current_version.evaluation_mode} · {detail.data.current_version.severity}</span>:null}</div><p className="text-sm">{detail.data.description||"No description"}</p><pre className="overflow-x-auto rounded bg-subtle p-3 text-xs">{JSON.stringify(detail.data.current_version?.rules??{},null,2)}</pre><div className="flex gap-2">{detail.data.status!=="active"?<button disabled={busy} onClick={()=>mutate("activate")} className="rounded bg-accent px-3 py-2 text-xs text-white">Activate policy</button>:null}{detail.data.status!=="archived"?<button disabled={busy} onClick={()=>mutate("archive")} className="rounded border border-line px-3 py-2 text-xs">Archive policy</button>:null}</div>{actionError?<p role="alert" className="text-sm text-crit">{actionError}</p>:null}</div>}</Card>:null}
+ <p className="mt-3 text-xs text-ink-3">Published versions are immutable. Creating, activating, and archiving policies use audited backend operations; this screen does not edit historical versions in place.</p>
+ </>;
 }
