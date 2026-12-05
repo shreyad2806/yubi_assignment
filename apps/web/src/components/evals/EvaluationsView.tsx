@@ -10,7 +10,7 @@ import { ErrorState, EmptyState, Skeleton } from "@/components/ui/states";
 
 export function EvaluationsView() {
  const sp=useSearchParams(); const [status,setStatus]=React.useState("");
- const {data,error,isLoading,reload}=useAsync(()=>voiceguardApi.evaluations({limit:100,offset:0,status:status||undefined}),[status]);
+ const {data,error,reload}=useAsync(()=>voiceguardApi.evaluations({limit:100,offset:0,status:status||undefined}),[status]);
  const selectedId=sp.get("run");
  const detail=useAsync(()=>selectedId?voiceguardApi.evaluation(selectedId):Promise.resolve(null),[selectedId]);
  return <><PageHeader title="Evaluations" description="Persisted evaluation runs and policy outcomes"/>
