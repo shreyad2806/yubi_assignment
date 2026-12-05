@@ -73,3 +73,19 @@ export async function listAuditEvents(): Promise<AuditEvent[]> {
 }
 
 export type { Policy };
+
+// Live, workspace-scoped HTTP client for screens migrated in Stage 8.
+export { ApiError, voiceguardApi } from "./client";
+export type {
+  ApiAuditEvent,
+  ApiCallSummary,
+  ApiEvaluation,
+  ApiEvidence,
+  ApiFinding,
+  ApiPolicy,
+  ApiPolicySummary,
+  CallInvestigation,
+  DashboardSummary,
+  DashboardTrend,
+  Page,
+} from "./client";
