@@ -78,9 +78,9 @@ Frontend: see [apps/web/README.md](apps/web/README.md) (`cd apps/web && npm inst
 
 ## Status
 
-- [x] Repository initialized
-- [x] Architecture and frontend brief
-- [x] Frontend implementation (demo data, no backend)
-- [ ] Backend API and domain models
-- [ ] Evaluation engine and invariant suite
-- [ ] Benchmarks and submission report
+- [x] Workspace-scoped backend API and domain model
+- [x] Deterministic evaluation engine and PostgreSQL worker queue
+- [x] Dashboard, calls, evaluations, policies, audit, and settings screens backed by API data
+- [x] Synthetic demo seed and verification scripts
+- [x] Evaluator quickstart with downloadable CSV datasets, validation, ingestion, and persisted evaluation progress
+- [ ] Run and record the final performance benchmark on the submission environment
