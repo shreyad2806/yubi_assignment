@@ -1,4 +1,4 @@
-"""Shared API response and error schemas."""
+"""Shared API response, pagination, and error schemas."""
 
 from __future__ import annotations
 
@@ -34,6 +34,22 @@ class APIResponse(BaseModel, Generic[T]):
 
     status: Literal["ok"] = "ok"
     data: T
+
+
+class PaginationMeta(BaseModel):
+    """Offset-based pagination metadata scoped to active workspace and filters."""
+
+    limit: int = Field(..., ge=1)
+    offset: int = Field(..., ge=0)
+    total: int = Field(..., ge=0)
+    has_more: bool
+
+
+class PaginatedResponse(BaseModel, Generic[T]):
+    """Standardized paginated list response."""
+
+    items: list[T]
+    pagination: PaginationMeta
 
 
 class WelcomeResponse(BaseModel):

@@ -2,7 +2,7 @@
 
 This document defines the Stage 2 relational PostgreSQL schema for **VoiceGuard**, implemented with SQLAlchemy 2.x (async) and managed via Alembic (`services/api/migrations/`).
 
-> **Scope note:** Stage 2 establishes the schema, constraints, indexes, and migrations only. Ingestion, evaluation orchestration, workers, and authentication integrations are implemented in subsequent stages.
+> **Scope note:** Stage 2 establishes the schema, constraints, indexes, and initial migration (`0aa184a15c02`). Stage 3 adds a minimal migration (`ae769213912f`) for idempotency payload fingerprinting (`calls.request_fingerprint`), duplicate active-job prevention (`uq_evaluation_jobs_active_call`), and explicit version change summaries (`policy_versions.change_summary`). Evaluation workers, findings generation, and authentication integrations belong to subsequent stages.
 
 ---
 
@@ -51,7 +51,7 @@ All 14 tables use PostgreSQL `UUID` primary keys (`id`, defaulted with `gen_rand
 | Table | Purpose | Key Fields & Types | Constraints / Ownership |
 |---|---|---|---|
 | `agents` | Voice agent definitions owned by a workspace | `id` (UUID PK), `workspace_id` (FK), `external_agent_id` (nullable VARCHAR 255), `name`, `description` (TEXT), `environment`, `status`, `metadata` (JSONB), `created_at`, `updated_at` | `UNIQUE(workspace_id, id)`, partial `UNIQUE(workspace_id, external_agent_id) WHERE external_agent_id IS NOT NULL`, `status IN ('active', 'inactive', 'archived')` |
-| `calls` | Ingested voice-agent call records | `id` (UUID PK), `workspace_id` (FK), `agent_id`, `external_call_id`, `idempotency_key`, `direction`, `status`, `transcript_status`, `channel`, `customer_ref`, `started_at`, `ended_at`, `duration_seconds` (INT), `raw_payload` (JSONB), `metadata` (JSONB), `created_at`, `updated_at` | `UNIQUE(workspace_id, id)`, composite FK `(workspace_id, agent_id) -> agents(workspace_id, id)`, partial unique indexes on `external_call_id` and `idempotency_key`, `duration_seconds >= 0`, `ended_at >= started_at` |
+| `calls` | Ingested voice-agent call records | `id` (UUID PK), `workspace_id` (FK), `agent_id`, `external_call_id`, `idempotency_key`, `request_fingerprint` (VARCHAR 64), `direction`, `status`, `transcript_status`, `channel`, `customer_ref`, `started_at`, `ended_at`, `duration_seconds` (INT), `raw_payload` (JSONB), `metadata` (JSONB), `created_at`, `updated_at` | `UNIQUE(workspace_id, id)`, composite FK `(workspace_id, agent_id) -> agents(workspace_id, id)`, partial unique indexes on `external_call_id` and `idempotency_key`, `duration_seconds >= 0`, `ended_at >= started_at` |
 | `transcript_segments` | Ordered utterances inside a call | `id` (UUID PK), `workspace_id` (FK), `call_id`, `sequence_number` (INT), `speaker`, `speaker_label`, `text` (TEXT), `start_offset_ms` (INT), `end_offset_ms` (INT), `confidence` (FLOAT), `is_redacted` (BOOL), `metadata` (JSONB), `created_at` | `UNIQUE(call_id, sequence_number)`, `UNIQUE(workspace_id, id)`, `UNIQUE(workspace_id, call_id, id)`, composite FK `(workspace_id, call_id) -> calls(workspace_id, id)`, `sequence_number >= 0`, `start_offset_ms >= 0`, `end_offset_ms >= start_offset_ms`, `0.0 <= confidence <= 1.0` |
 
 ### 2.3 `policies` & `policy_versions`
@@ -59,7 +59,7 @@ All 14 tables use PostgreSQL `UUID` primary keys (`id`, defaulted with `gen_rand
 | Table | Purpose | Key Fields & Types | Constraints / Ownership |
 |---|---|---|---|
 | `policies` | Workspace-scoped policy containers | `id` (UUID PK), `workspace_id` (FK), `policy_key` (VARCHAR 128), `name`, `category`, `description`, `status`, `current_version_id` (nullable UUID), `created_by_user_id` (nullable FK), `created_at`, `updated_at` | `UNIQUE(workspace_id, id)`, `UNIQUE(workspace_id, policy_key)`, `status IN ('draft', 'active', 'disabled', 'archived')`, composite circular FK `(workspace_id, id, current_version_id) -> policy_versions(workspace_id, policy_id, id)` |
-| `policy_versions` | Immutable versioned policy definitions | `id` (UUID PK), `workspace_id` (FK), `policy_id`, `version_number` (INT), `version_label`, `severity`, `evaluation_mode`, `rule_definition` (JSONB), `rationale`, `content_hash` (VARCHAR 64), `is_published` (BOOL), `created_by_user_id` (nullable FK), `created_at` | `UNIQUE(policy_id, version_number)`, `UNIQUE(workspace_id, id)`, `UNIQUE(workspace_id, policy_id, id)`, composite FK `(workspace_id, policy_id) -> policies(workspace_id, id)`, `version_number > 0`, `severity IN ('critical', 'high', 'medium', 'low')`, `evaluation_mode IN ('deterministic', 'semantic', 'hybrid')` |
+| `policy_versions` | Immutable versioned policy definitions | `id` (UUID PK), `workspace_id` (FK), `policy_id`, `version_number` (INT), `version_label`, `severity`, `evaluation_mode`, `rule_definition` (JSONB), `change_summary` (TEXT), `rationale`, `content_hash` (VARCHAR 64), `is_published` (BOOL), `created_by_user_id` (nullable FK), `created_at` | `UNIQUE(policy_id, version_number)`, `UNIQUE(workspace_id, id)`, `UNIQUE(workspace_id, policy_id, id)`, composite FK `(workspace_id, policy_id) -> policies(workspace_id, id)`, `version_number > 0`, `severity IN ('critical', 'high', 'medium', 'low')`, `evaluation_mode IN ('deterministic', 'semantic', 'hybrid')` |
 
 ### 2.4 `evaluation_runs` & `evaluation_run_policies`
 
@@ -79,7 +79,7 @@ All 14 tables use PostgreSQL `UUID` primary keys (`id`, defaulted with `gen_rand
 
 | Table | Purpose | Key Fields & Types | Constraints / Ownership |
 |---|---|---|---|
-| `evaluation_jobs` | PostgreSQL-backed asynchronous evaluation queue | `id` (UUID PK), `workspace_id` (FK), `call_id`, `evaluation_run_id` (nullable), `status`, `priority` (INT), `attempts`, `max_attempts`, `available_at`, `locked_by`, `locked_at`, `last_error`, `payload` (JSONB), `created_at`, `updated_at` | Composite FKs to `calls(workspace_id, id)` and `evaluation_runs(workspace_id, call_id, id)`, `attempts >= 0`, `max_attempts >= 1`, `attempts <= max_attempts`, partial queue index on pending jobs |
+| `evaluation_jobs` | PostgreSQL-backed asynchronous evaluation queue | `id` (UUID PK), `workspace_id` (FK), `call_id`, `evaluation_run_id` (nullable), `status`, `priority` (INT), `attempts`, `max_attempts`, `available_at`, `locked_by`, `locked_at`, `last_error`, `payload` (JSONB), `created_at`, `updated_at` | Composite FKs to `calls(workspace_id, id)` and `evaluation_runs(workspace_id, call_id, id)`, `attempts >= 0`, `max_attempts >= 1`, `attempts <= max_attempts`, partial queue index on pending jobs, partial unique index `uq_evaluation_jobs_active_call` on `(workspace_id, call_id) WHERE status IN ('pending', 'processing')` |
 | `audit_events` | Append-only workspace audit trail | `id` (UUID PK), `workspace_id` (FK), `actor_user_id` (nullable FK), `action`, `entity_type`, `entity_id`, `call_id` (nullable), `agent_id` (nullable), `request_id`, `ip_address` (INET), `details` (JSONB), `created_at` | Composite FKs `(workspace_id, call_id) -> calls` and `(workspace_id, agent_id) -> agents` (`MATCH SIMPLE`), non-empty `action` and `entity_type` |
 
 ---
@@ -144,7 +144,7 @@ All 14 tables use PostgreSQL `UUID` primary keys (`id`, defaulted with `gen_rand
 - **Transcript Segments**: `(call_id, sequence_number)`, `(workspace_id, call_id)`.
 - **Policies & Versions**: `policies(workspace_id, status)`, `policy_versions(policy_id, version_number)`, `policy_versions(workspace_id, policy_id)`.
 - **Evaluations & Findings**: `evaluation_runs(workspace_id, created_at DESC)`, `(workspace_id, call_id)`, `(workspace_id, status)`, `evaluation_run_policies(evaluation_run_id, policy_version_id)`, `findings(workspace_id, created_at DESC)`, `(workspace_id, severity, status)`, `evidence_spans(finding_id)`, `evidence_spans(transcript_segment_id)`.
-- **Pending Job Queue**: partial index `ix_evaluation_jobs_pending_queue` on `(priority DESC, available_at) WHERE status = 'pending'`.
+- **Pending Job Queue**: partial index `ix_evaluation_jobs_pending_queue` on `(priority DESC, available_at) WHERE status = 'pending'`, plus partial unique index `uq_evaluation_jobs_active_call` on `(workspace_id, call_id) WHERE status IN ('pending', 'processing')` to prevent duplicate queued jobs per call during ingestion.
 - **Audit Events**: `(workspace_id, created_at DESC)`, `(workspace_id, entity_type, entity_id)`.
 
 ---

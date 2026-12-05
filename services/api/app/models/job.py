@@ -59,6 +59,13 @@ class EvaluationJob(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         CheckConstraint("max_attempts >= 1", name="positive_max_attempts"),
         CheckConstraint("attempts <= max_attempts", name="attempts_within_max"),
         Index(
+            "uq_evaluation_jobs_active_call",
+            "workspace_id",
+            "call_id",
+            unique=True,
+            postgresql_where=text("status IN ('pending', 'processing')"),
+        ),
+        Index(
             "ix_evaluation_jobs_pending_queue",
             text("priority DESC"),
             "available_at",

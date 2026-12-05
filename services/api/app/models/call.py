@@ -108,6 +108,7 @@ class Call(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     external_call_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     idempotency_key: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    request_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
     direction: Mapped[str] = mapped_column(
         String(32),
         nullable=False,

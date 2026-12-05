@@ -1,12 +1,12 @@
 # VoiceGuard API Service
 
-Stage 1 backend foundation for **VoiceGuard** — an AI Voice Agent Safety & Invariant Verification Platform.
+Backend service for **VoiceGuard** — an AI Voice Agent Safety & Invariant Verification Platform (Stage 1 foundation, Stage 2 relational schema, Stage 3 repositories, ingestion, and policy management APIs).
 
 ## Stack
 
 - Python 3.12
 - FastAPI + Uvicorn
-- PostgreSQL + SQLAlchemy 2.x (async) + `asyncpg`
+- PostgreSQL 16 + SQLAlchemy 2.x (async) + `asyncpg`
 - Alembic (async migrations)
 - Pydantic v2 + `pydantic-settings`
 - `structlog` structured logging
@@ -18,26 +18,32 @@ Stage 1 backend foundation for **VoiceGuard** — an AI Voice Agent Safety & Inv
 ```text
 services/api/
 ├── app/
-│   ├── main.py              # FastAPI app factory, lifespan, CORS, exception handlers
+│   ├── main.py                  # FastAPI app factory, lifespan, CORS, exception handlers
 │   ├── api/v1/
-│   │   ├── router.py        # Versioned API router (/api/v1)
-│   │   └── health.py        # Liveness and readiness endpoints
+│   │   ├── router.py            # Versioned API router (/api/v1)
+│   │   ├── health.py            # Liveness and readiness endpoints
+│   │   └── endpoints/
+│   │       ├── agents.py        # Agent registration and listing
+│   │       ├── calls.py         # Call ingestion, retrieval, and transcript APIs
+│   │       └── policies.py      # Policy lifecycle and immutable version publishing
 │   ├── core/
-│   │   ├── config.py        # Pydantic Settings configuration
-│   │   ├── logging.py       # structlog configuration + credential redaction
-│   │   └── exceptions.py    # Centralized exception handling
+│   │   ├── config.py            # Pydantic Settings configuration
+│   │   ├── logging.py           # structlog configuration + credential redaction
+│   │   ├── exceptions.py        # Centralized domain & validation error handling
+│   │   └── workspace.py         # X-Workspace-ID tenant scope dependency
 │   ├── db/
-│   │   ├── base.py          # SQLAlchemy 2.x DeclarativeBase and naming conventions
-│   │   ├── session.py       # Async engine, session factory, and FastAPI dependency
-│   │   └── health.py        # Asynchronous SELECT 1 readiness check
-│   └── schemas/
-│       ├── common.py        # Standard API response and error envelopes
-│       └── health.py        # Health and readiness response models
-├── migrations/              # Async Alembic environment and versions
+│   │   ├── base.py              # SQLAlchemy 2.x DeclarativeBase and naming conventions
+│   │   ├── session.py           # Async engine, session factory, and FastAPI dependency
+│   │   └── health.py            # Asynchronous SELECT 1 readiness check
+│   ├── models/                  # Stage 2+ SQLAlchemy 2.x ORM models (14 tables)
+│   ├── repositories/            # Workspace-scoped async data repositories
+│   ├── services/                # Business transactions, idempotency, and audit orchestration
+│   └── schemas/                 # Pydantic v2 request/response contracts
+├── migrations/                  # Async Alembic environment and revisions
 ├── tests/
 │   ├── conftest.py
-│   ├── unit/                # Unit tests (no live DB required)
-│   └── integration/         # PostgreSQL, session, lifespan, and Alembic tests
+│   ├── unit/
+│   └── integration/
 ├── alembic.ini
 ├── pyproject.toml
 ├── uv.lock
@@ -69,17 +75,9 @@ Copy `.env.example` at the repository root to `.env` and adjust values as needed
 
 ### 1. Install dependencies
 
-From the repository root or `services/api/`:
-
 ```bash
 cd services/api
-uv sync
-```
-
-Or using Make from the repository root:
-
-```bash
-make api-install
+uv sync --frozen
 ```
 
 ### 2. Run with Docker Compose (recommended)
@@ -90,37 +88,29 @@ From the repository root:
 docker compose up --build
 ```
 
-This starts PostgreSQL (`db`) with a persistent volume and health check, then starts the FastAPI service (`api`) on port `8000`.
-
-### 3. Run the API locally against PostgreSQL
-
-Start PostgreSQL (`make db-up` or your local PostgreSQL instance), set `DATABASE_URL` with `localhost` instead of `db`:
-
-```bash
-cd services/api
-uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
-```
-
-## Migrations
-
-Alembic is configured for async SQLAlchemy in `migrations/env.py` and reads `DATABASE_URL` from application settings (`app.core.config.get_settings()`).
-
-```bash
-cd services/api
-uv run alembic current
-uv run alembic upgrade head
-```
-
-Inside Docker Compose:
+Apply migrations inside the API container:
 
 ```bash
 docker compose exec api alembic upgrade head
 ```
 
-When Stage 2 introduces domain models under `Base.metadata`, generate migrations with:
+### 3. Run the API locally against PostgreSQL
+
+Start PostgreSQL (`docker compose up -d db`), configure `DATABASE_URL` with `localhost:5432`, apply migrations, and start Uvicorn:
 
 ```bash
-uv run alembic revision --autogenerate -m "describe_change"
+cd services/api
+uv run alembic upgrade head
+uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+```
+
+## Migrations
+
+```bash
+cd services/api
+uv run alembic upgrade head
+uv run alembic current
+uv run alembic check
 ```
 
 ## Testing
@@ -129,26 +119,128 @@ uv run alembic revision --autogenerate -m "describe_change"
 
 ```bash
 cd services/api
-uv run pytest tests/unit
+uv run pytest tests/unit -v
 ```
 
-### Full suite (unit + integration)
+### Full suite (unit + PostgreSQL integration)
 
 Integration tests require an isolated PostgreSQL test database set via `TEST_DATABASE_URL` (never point this at production or developer data):
 
 ```bash
 cd services/api
-TEST_DATABASE_URL=postgresql+asyncpg://voiceguard:voiceguard@localhost:5432/voiceguard_test uv run pytest
+TEST_DATABASE_URL=postgresql+asyncpg://voiceguard:voiceguard@localhost:5432/voiceguard_test uv run pytest -v
+```
+
+## Tenant Scope (`X-Workspace-ID`)
+
+All `/api/v1/agents`, `/api/v1/calls`, and `/api/v1/policies` endpoints require:
+
+```http
+X-Workspace-ID: <workspace-uuid>
+```
+
+> **Interim tenant-context note:** Stage 3 uses `X-Workspace-ID` because an authentication provider is not yet implemented. Production authentication will later derive workspace access from the authenticated user's membership. Cross-tenant resource lookups always return `404` (`*_NOT_FOUND`) identical to unknown IDs.
+
+| Condition | Status | Code |
+|---|---:|---|
+| Missing/blank header | `400` | `WORKSPACE_CONTEXT_REQUIRED` |
+| Malformed UUID | `400` | `INVALID_WORKSPACE_ID` |
+| Unknown workspace | `404` | `WORKSPACE_NOT_FOUND` |
+| Non-active workspace | `403` | `WORKSPACE_INACTIVE` |
+
+## Error Response Convention
+
+All error responses use a consistent JSON envelope:
+
+```json
+{
+  "status": "error",
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "The request could not be processed.",
+    "details": null
+  }
+}
 ```
 
 ## Endpoints
 
-| Method | Path | Purpose | Responses |
+### Health & Metadata
+
+| Method | Path | Purpose | Status Codes |
 |---|---|---|---|
 | `GET` | `/` | Welcome metadata and documentation URLs | `200` |
-| `GET` | `/health` | Liveness check (no DB dependency) | `200` |
-| `GET` | `/ready` | Readiness check (`SELECT 1` against PostgreSQL) | `200`, `503` |
-| `GET` | `/api/v1/health` | Versioned liveness check | `200` |
-| `GET` | `/api/v1/ready` | Versioned readiness check | `200`, `503` |
-| `GET` | `/docs` | Swagger UI | `200` |
-| `GET` | `/openapi.json` | OpenAPI schema | `200` |
+| `GET` | `/health`, `/api/v1/health` | Liveness check (no DB dependency) | `200` |
+| `GET` | `/ready`, `/api/v1/ready` | Readiness check (`SELECT 1` against PostgreSQL) | `200`, `503` |
+| `GET` | `/docs`, `/openapi.json` | Swagger UI and OpenAPI schema | `200` |
+
+### Agents
+
+- `POST /api/v1/agents` (`201 Created`, or `409 AGENT_EXTERNAL_ID_CONFLICT`)
+- `GET /api/v1/agents?limit=20&offset=0&search=&status=` (`200 OK`)
+
+Example request:
+
+```json
+{
+  "name": "Customer Support Agent",
+  "external_agent_id": "support-agent-v1",
+  "description": "Handles customer support calls",
+  "environment": "production",
+  "metadata": { "team": "support" }
+}
+```
+
+### Calls & Transcripts
+
+- `POST /api/v1/calls` (`201 Created` on new call, `200 OK` on idempotent replay; `409 IDEMPOTENCY_KEY_REUSED` / `EXTERNAL_CALL_ID_CONFLICT`)
+- `GET /api/v1/calls?limit=20&offset=0&agent_id=&status=&direction=&started_from=&started_to=&search=` (`200 OK`)
+- `GET /api/v1/calls/{call_id}` (`200 OK`, or `404 CALL_NOT_FOUND`)
+- `POST /api/v1/calls/{call_id}/transcript` (`201 Created`, or `409 TRANSCRIPT_SEQUENCE_CONFLICT`)
+- `GET /api/v1/calls/{call_id}/transcript?limit=100&offset=0` (`200 OK`)
+
+#### Idempotency & Evaluation Job Semantics
+
+- **Canonical fingerprint**: `POST /api/v1/calls` computes a SHA-256 digest of the normalized call + transcript payload (`calls.request_fingerprint`) without storing raw request copies.
+- **Explicit `Idempotency-Key` & `external_call_id`**: Replaying the exact payload returns `200 OK` (`ingestion.status = "replayed"`) without creating duplicate calls, transcript segments, audit events, or evaluation jobs. Reusing either key with a materially different payload returns `409 Conflict`.
+- **No fabricated evaluation**: Ingested calls always receive `status = "ingested"` and one pending `EvaluationJob` (`evaluation_status = "queued"`). Stage 3 does **not** run evaluators, create `evaluation_runs`, or emit `findings`.
+- **Transcript append-only**: `POST /api/v1/calls/{call_id}/transcript` appends new positive `sequence_number` segments atomically; existing sequence numbers cannot be overwritten (`409 TRANSCRIPT_SEQUENCE_CONFLICT`).
+
+Example call ingestion request:
+
+```json
+{
+  "agent_id": "11111111-1111-1111-1111-111111111111",
+  "external_call_id": "provider-call-12345",
+  "started_at": "2026-12-05T09:30:00Z",
+  "ended_at": "2026-12-05T09:35:12Z",
+  "duration_seconds": 312,
+  "direction": "inbound",
+  "channel": "voice",
+  "customer_ref": "customer-1001",
+  "metadata": { "source": "synthetic_demo" },
+  "transcript": {
+    "segments": [
+      {
+        "sequence_number": 1,
+        "speaker": "customer",
+        "text": "I need help with my account.",
+        "start_offset_ms": 0,
+        "end_offset_ms": 2400
+      }
+    ]
+  }
+}
+```
+
+### Policies & Immutable Versions
+
+- `POST /api/v1/policies` (`201 Created`, creates policy + version `1`; `409 POLICY_KEY_CONFLICT`)
+- `GET /api/v1/policies?limit=20&offset=0&search=&status=&category=` (`200 OK`)
+- `GET /api/v1/policies/{policy_id}` (`200 OK`, returns metadata + current version; `404 POLICY_NOT_FOUND`)
+- `POST /api/v1/policies/{policy_id}/versions` (`201 Created`, publishes next immutable version under row lock)
+- `GET /api/v1/policies/{policy_id}/versions?limit=20&offset=0` (`200 OK`, ordered `version_number DESC`)
+- `POST /api/v1/policies/{policy_id}/activate` (`200 OK`, transitions to `active`, or `409 INVALID_POLICY_TRANSITION`)
+- `POST /api/v1/policies/{policy_id}/archive` (`200 OK`, transitions to `archived` while retaining all versions)
+
+> **Immutability:** Published `policy_versions` rows are never updated or deleted; new changes always create a new `version_number` and update `policies.current_version_id`.

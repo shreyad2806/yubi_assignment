@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 import app.models  # noqa: F401
 from app.db.base import Base
 
-EXPECTED_REVISION = "0aa184a15c02"
+EXPECTED_REVISION = "ae769213912f"
 EXPECTED_TABLES = {
     "workspaces",
     "users",
@@ -81,6 +81,7 @@ async def _verify_revision_indexes_and_no_drift(database_url: str) -> None:
             index_map = {row[0]: row[1] for row in idx_rows}
             assert "ix_evaluation_jobs_pending_queue" in index_map
             assert "WHERE" in index_map["ix_evaluation_jobs_pending_queue"]
+            assert "uq_evaluation_jobs_active_call" in index_map
             assert "uq_calls_workspace_idempotency_key" in index_map
             assert "uq_calls_workspace_external_call_id" in index_map
             assert "uq_agents_workspace_external_agent_id" in index_map

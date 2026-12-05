@@ -186,6 +186,7 @@ class PolicyVersion(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
         default=dict,
         server_default=text("'{}'::jsonb"),
     )
+    change_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     rationale: Mapped[str | None] = mapped_column(Text, nullable=True)
     content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     is_published: Mapped[bool] = mapped_column(

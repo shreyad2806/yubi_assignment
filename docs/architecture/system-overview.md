@@ -9,15 +9,21 @@
 
 ## High-level flow
 
-1. Receive call metadata and transcript segments.
-2. Validate schema, tenant scope, timestamps, and idempotency key.
-3. Normalize transcript while preserving original segment offsets.
-4. Run deterministic policy checks.
-5. Run semantic evaluators for contextual policies.
-6. Validate evaluator output against a strict result schema.
-7. Merge findings, apply severity and confidence rules, and enforce mandatory invariants.
-8. Persist evaluation, findings, evidence, and audit metadata.
-9. Publish aggregate metrics and make results available to the console.
+```text
+Call Ingestion -> Persistence -> Audit Event + Evaluation Job -> Future Evaluation Worker
+```
+
+1. Receive call metadata and optional transcript segments (`POST /api/v1/calls`) scoped by workspace context.
+2. Validate schema, tenant scope, timestamps, duration consistency, and idempotency (`Idempotency-Key` / `external_call_id` + SHA-256 request fingerprint).
+3. Persist call, ordered transcript segments, append-only `AuditEvent`, and a pending `EvaluationJob` atomically in PostgreSQL. *(Stage 3 stops here; call ingestion never fabricates evaluation verdicts or marks calls as evaluated.)*
+4. **Future evaluation worker (not yet implemented in Stage 3):**
+   - Normalize transcript while preserving original segment offsets.
+   - Run deterministic policy checks.
+   - Run semantic evaluators for contextual policies.
+   - Validate evaluator output against a strict result schema.
+   - Merge findings, apply severity and confidence rules, and enforce mandatory invariants.
+   - Persist evaluation, findings, evidence, and audit metadata.
+   - Publish aggregate metrics and make results available to the console.
 
 ## Key design rule
 
