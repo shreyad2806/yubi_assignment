@@ -9,7 +9,7 @@ import { ErrorState, EmptyState, Skeleton } from "@/components/ui/states";
 
 export function CallsExplorer() {
  const [search,setSearch]=React.useState(""); const [status,setStatus]=React.useState("");
- const {data,error,isLoading,reload}=useAsync(()=>voiceguardApi.calls({limit:100,offset:0,search:search||undefined,status:status||undefined}),[search,status]);
+ const {data,error,reload}=useAsync(()=>voiceguardApi.calls({limit:100,offset:0,search:search||undefined,status:status||undefined}),[search,status]);
  return <><PageHeader title="Calls" description="Calls ingested in the active workspace"/>
  <Card><div className="flex flex-wrap gap-2 border-b border-line p-3">
  <label className="text-xs text-ink-3">Search calls<input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Call or external ID" className="mt-1 block rounded-md border border-line bg-surface px-3 py-2 text-sm"/></label>
