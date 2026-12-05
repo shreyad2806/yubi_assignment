@@ -7,7 +7,7 @@ import { ErrorState, Skeleton, EmptyState } from "@/components/ui/states";
 import Link from "next/link";
 
 export function OverviewView() {
-  const { data, error, isLoading, reload } = useAsync(async () => {
+  const { data, error, reload } = useAsync(async () => {
     const [summary, trends, findings] = await Promise.all([
       voiceguardApi.dashboard(30), voiceguardApi.trends(30),
       voiceguardApi.findings({ limit: 8, severity: "critical", status: "open" }),
