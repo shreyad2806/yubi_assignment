@@ -173,7 +173,7 @@ export class ApiError extends Error {
 function apiRoot(): string {
   const configured = process.env.NEXT_PUBLIC_API_BASE_URL?.trim();
   if (!configured) throw new ApiError("NEXT_PUBLIC_API_BASE_URL is not configured.", 0);
-  const normalized = configured.replace(/\\/+$/, "");
+  const normalized = configured.replace(/\/+$/, "");
   return normalized.endsWith("/api/v1") ? normalized : `${normalized}/api/v1`;
 }
 
