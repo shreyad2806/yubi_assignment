@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { ApiError } from "@/lib/api";
+
 import { PageHeader } from "@/components/shell/PageHeader";
 import { Card, CardHeader } from "@/components/ui/Card";
 import { Pill } from "@/components/ui/badges";
