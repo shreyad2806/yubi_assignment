@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { AlertCircle, CheckCircle2, Clock3, Download, FileSpreadsheet, Loader2, Play, UploadCloud } from "lucide-react";
+import { AlertCircle, CheckCircle2, Clock3, Download, FileSpreadsheet, Loader2, Play } from "lucide-react";
 
 type Agent = { id: string; name: string; status: string; external_agent_id?: string | null };
 type ProgressItem = { call_id: string; status: string; evaluation_status: string; outcome: string | null; duration_ms: number | null };
@@ -54,13 +54,15 @@ export function TryVoiceGuardView() {
   }, []);
 
   const callIds = items.map((item) => item.call_id);
+  const callIdKey = callIds.join(",");
   React.useEffect(() => {
-    if (!callIds.length) return;
+    if (!callIdKey) return;
+    const ids = callIdKey.split(",");
     let active = true;
     const refresh = async () => {
       try {
         const params = new URLSearchParams();
-        callIds.forEach((id) => params.append("call_ids", id));
+        ids.forEach((id) => params.append("call_ids", id));
         const result = await api<{ items: ProgressItem[] }>(`/demo-imports/progress?${params.toString()}`);
         if (active) setItems(result.items);
       } catch (err) {
@@ -70,7 +72,7 @@ export function TryVoiceGuardView() {
     void refresh();
     const timer = window.setInterval(() => void refresh(), 2500);
     return () => { active = false; window.clearInterval(timer); };
-  }, [callIds.join(",")]);
+  }, [callIdKey]);
 
   async function submit() {
     if (!file || !agentId) return;
