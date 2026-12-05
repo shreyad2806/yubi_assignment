@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import (
+    DomainValidationError,
     InvalidWorkspaceIdError,
     WorkspaceContextRequiredError,
     WorkspaceInactiveError,
@@ -24,6 +25,8 @@ from app.core.exceptions import (
 from app.db.session import get_db_session
 from app.models.enums import WorkspaceStatus
 from app.models.workspace import Workspace
+
+MAX_REQUEST_ID_LENGTH = 128
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,9 +67,18 @@ async def get_workspace_context(
 
 
 def extract_request_metadata(request: Request) -> tuple[str | None, str | None]:
-    """Extract correlation request_id and validated IPv4/IPv6 client IP."""
+    """Extract correlation request_id (<= 128 chars) and validated IPv4/IPv6 client IP."""
     raw_req_id = request.headers.get("X-Request-ID")
     request_id = raw_req_id.strip() if raw_req_id and raw_req_id.strip() else None
+    if request_id is not None and len(request_id) > MAX_REQUEST_ID_LENGTH:
+        raise DomainValidationError(
+            f"X-Request-ID header cannot exceed {MAX_REQUEST_ID_LENGTH} characters.",
+            details={
+                "header": "X-Request-ID",
+                "max_length": MAX_REQUEST_ID_LENGTH,
+                "actual_length": len(request_id),
+            },
+        )
 
     client_ip: str | None = None
     if request.client is not None and request.client.host:

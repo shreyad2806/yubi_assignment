@@ -122,7 +122,16 @@ class CallIngestionMeta(BaseModel):
     """Ingestion outcome metadata without fabricating evaluation verdicts."""
 
     status: Literal["accepted", "replayed"]
-    transcript_segments_created: int = Field(..., ge=0)
+    transcript_segments_created: int = Field(
+        ...,
+        ge=0,
+        description="Transcript segment count created by the original ingestion request.",
+    )
+    current_transcript_segments: int = Field(
+        ...,
+        ge=0,
+        description="Current total transcript segment count for the call.",
+    )
     evaluation_job_id: UUID
     evaluation_status: Literal["queued"] = "queued"
 

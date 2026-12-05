@@ -56,8 +56,6 @@ class TranscriptRepository:
         ]
         session.add_all(rows)
         await session.flush()
-        for row in rows:
-            await session.refresh(row)
         return rows
 
     @staticmethod

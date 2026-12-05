@@ -29,10 +29,9 @@ from app.repositories.call import CallCreateData, CallRepository
 from app.repositories.evaluation_job import EvaluationJobRepository
 from app.repositories.transcript import TranscriptRepository, TranscriptSegmentCreateData
 from app.schemas.call import CallIngestRequest
+from app.services.transcript import validate_segments_against_duration
 
 logger = get_logger(__name__)
-
-SEGMENT_DURATION_TOLERANCE_MS = 2000
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +41,7 @@ class CallIngestResult:
     call: Call
     is_replay: bool
     transcript_segments_created: int
+    current_transcript_segments: int
     evaluation_job_id: UUID
 
 
@@ -88,38 +88,15 @@ def _compute_call_fingerprint(request: CallIngestRequest) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
-def _validate_segments_against_duration(
+def _prepare_segment_inputs(
     request: CallIngestRequest,
 ) -> list[TranscriptSegmentCreateData]:
     if request.transcript is None:
         return []
-
-    if request.duration_seconds is not None:
-        max_allowed_ms = request.duration_seconds * 1000 + SEGMENT_DURATION_TOLERANCE_MS
-        for seg in request.transcript.segments:
-            if seg.end_offset_ms > max_allowed_ms:
-                raise DomainValidationError(
-                    "Transcript segment end_offset_ms exceeds call duration.",
-                    details={
-                        "sequence_number": seg.sequence_number,
-                        "end_offset_ms": seg.end_offset_ms,
-                        "max_allowed_ms": max_allowed_ms,
-                    },
-                )
-
-    return [
-        TranscriptSegmentCreateData(
-            sequence_number=seg.sequence_number,
-            speaker=seg.speaker.value,
-            speaker_label=seg.speaker_label,
-            text=seg.text,
-            start_offset_ms=seg.start_offset_ms,
-            end_offset_ms=seg.end_offset_ms,
-            confidence=seg.confidence,
-            metadata=seg.metadata,
-        )
-        for seg in request.transcript.segments
-    ]
+    return validate_segments_against_duration(
+        request.transcript.segments,
+        duration_seconds=request.duration_seconds,
+    )
 
 
 async def _resolve_existing_call_replay(
@@ -133,7 +110,7 @@ async def _resolve_existing_call_replay(
     if existing_call.request_fingerprint != fingerprint:
         raise conflict_error
 
-    segment_count = await TranscriptRepository.count_by_call(
+    current_segments = await TranscriptRepository.count_by_call(
         session,
         workspace_id=workspace_id,
         call_id=existing_call.id,
@@ -148,6 +125,15 @@ async def _resolve_existing_call_replay(
             f"Existing call {existing_call.id} is missing its queued evaluation job."
         )
 
+    raw_initial = (
+        job.payload.get("initial_transcript_segments")
+        if isinstance(job.payload, dict)
+        else None
+    )
+    initial_segments = (
+        int(raw_initial) if isinstance(raw_initial, int) else current_segments
+    )
+
     logger.info(
         "call_ingestion_replayed",
         workspace_id=str(workspace_id),
@@ -157,7 +143,8 @@ async def _resolve_existing_call_replay(
     return CallIngestResult(
         call=existing_call,
         is_replay=True,
-        transcript_segments_created=segment_count,
+        transcript_segments_created=initial_segments,
+        current_transcript_segments=current_segments,
         evaluation_job_id=job.id,
     )
 
@@ -194,7 +181,7 @@ class CallIngestionService:
         if agent is None:
             raise AgentNotFoundError()
 
-        segment_inputs = _validate_segments_against_duration(request)
+        segment_inputs = _prepare_segment_inputs(request)
         fingerprint = _compute_call_fingerprint(request)
 
         if normalized_key is not None:
@@ -268,7 +255,10 @@ class CallIngestionService:
                 session,
                 workspace_id=workspace_id,
                 call_id=call.id,
-                payload={"trigger": "ingestion"},
+                payload={
+                    "trigger": "ingestion",
+                    "initial_transcript_segments": segments_created,
+                },
             )
             await AuditRepository.create(
                 session,
@@ -341,6 +331,7 @@ class CallIngestionService:
             call=call,
             is_replay=False,
             transcript_segments_created=segments_created,
+            current_transcript_segments=segments_created,
             evaluation_job_id=job.id,
         )
 

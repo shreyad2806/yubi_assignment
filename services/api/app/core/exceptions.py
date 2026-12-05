@@ -217,6 +217,17 @@ class PolicyKeyConflictError(AppException):
         )
 
 
+class PolicyVersionConflictError(AppException):
+    """Raised when concurrent policy version publishing collides on version number."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "A conflicting policy version number was published concurrently.",
+            status_code=status.HTTP_409_CONFLICT,
+            code="POLICY_VERSION_CONFLICT",
+        )
+
+
 class InvalidPolicyTransitionError(AppException):
     """Raised when a policy lifecycle transition is invalid."""
 

@@ -202,7 +202,8 @@ Example request:
 #### Idempotency & Evaluation Job Semantics
 
 - **Canonical fingerprint**: `POST /api/v1/calls` computes a SHA-256 digest of the normalized call + transcript payload (`calls.request_fingerprint`) without storing raw request copies.
-- **Explicit `Idempotency-Key` & `external_call_id`**: Replaying the exact payload returns `200 OK` (`ingestion.status = "replayed"`) without creating duplicate calls, transcript segments, audit events, or evaluation jobs. Reusing either key with a materially different payload returns `409 Conflict`.
+- **Explicit `Idempotency-Key` & `external_call_id`**: Replaying the exact payload returns `200 OK` (`ingestion.status = "replayed"`) without creating duplicate calls, transcript segments, audit events, or evaluation jobs. `ingestion.transcript_segments_created` preserves the count created at initial ingestion while `ingestion.current_transcript_segments` reports the call's current total. Reusing either key with a materially different payload returns `409 Conflict`.
+- **Correlation header**: Optional `X-Request-ID` headers are accepted up to 128 characters (`422 VALIDATION_ERROR` if exceeded).
 - **No fabricated evaluation**: Ingested calls always receive `status = "ingested"` and one pending `EvaluationJob` (`evaluation_status = "queued"`). Stage 3 does **not** run evaluators, create `evaluation_runs`, or emit `findings`.
 - **Transcript append-only**: `POST /api/v1/calls/{call_id}/transcript` appends new positive `sequence_number` segments atomically; existing sequence numbers cannot be overwritten (`409 TRANSCRIPT_SEQUENCE_CONFLICT`).
 

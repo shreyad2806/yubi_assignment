@@ -13,22 +13,30 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.core.config import Settings
+from app.core.exceptions import PolicyVersionConflictError
 from app.main import create_app
 from app.models import (
+    Agent,
     AuditEvent,
     Call,
     EvaluationJob,
     EvaluationRun,
     Finding,
+    Policy,
     PolicyVersion,
     TranscriptSegment,
     Workspace,
 )
 from app.repositories.audit import AuditRepository
+from app.repositories.policy import PolicyRepository
+from app.repositories.transcript import TranscriptRepository, TranscriptSegmentCreateData
+from app.schemas.policy import PolicyVersionCreateInput
+from app.services.policy import PolicyService
 
 
 def _get_test_database_url() -> str:
@@ -489,10 +497,12 @@ async def test_call_ingestion_idempotency_concurrency_and_retrieval(
     assert r_list.json()["items"][0]["id"] == call_id
 
     r_bad_range = await client.get(
-        f"/api/v1/calls?started_from={end_ts.isoformat()}&started_to={start_ts.isoformat()}",
+        "/api/v1/calls",
+        params={"started_from": end_ts.isoformat(), "started_to": start_ts.isoformat()},
         headers=_headers(ws_a),
     )
     assert r_bad_range.status_code == 422
+    assert "started_from" in r_bad_range.json()["error"]["message"]
 
     r_detail = await client.get(f"/api/v1/calls/{call_id}", headers=_headers(ws_a))
     assert r_detail.status_code == 200
@@ -863,3 +873,677 @@ async def test_audit_failure_rolls_back_business_transaction(
             )
         ).scalar_one_or_none()
         assert call_row is None
+
+
+async def test_request_id_bounds_and_audit_persistence(
+    api_env: dict[str, object],
+) -> None:
+    """Verify missing, normal, exact-128, and >128 X-Request-ID header behavior."""
+    client: AsyncClient = api_env["client"]  # type: ignore[assignment]
+    engine = api_env["engine"]
+    ws_a: uuid.UUID = api_env["ws_a"]  # type: ignore[assignment]
+
+    r_missing = await client.post(
+        "/api/v1/agents",
+        headers=_headers(ws_a),
+        json={"name": "ReqId Missing"},
+    )
+    assert r_missing.status_code == 201
+
+    r_normal = await client.post(
+        "/api/v1/agents",
+        headers=_headers(ws_a, **{"X-Request-ID": "req-normal-123"}),
+        json={"name": "ReqId Normal"},
+    )
+    assert r_normal.status_code == 201
+
+    exact_128 = "a" * 128
+    r_exact = await client.post(
+        "/api/v1/agents",
+        headers=_headers(ws_a, **{"X-Request-ID": exact_128}),
+        json={"name": "ReqId Exact 128"},
+    )
+    assert r_exact.status_code == 201
+
+    oversized_129 = "b" * 129
+    r_over = await client.post(
+        "/api/v1/agents",
+        headers=_headers(ws_a, **{"X-Request-ID": oversized_129}),
+        json={"name": "ReqId Too Long"},
+    )
+    assert r_over.status_code == 422
+    assert r_over.json()["error"]["code"] == "VALIDATION_ERROR"
+
+    async with AsyncSession(engine) as session:
+        events = (
+            await session.execute(
+                select(AuditEvent).where(
+                    AuditEvent.workspace_id == ws_a,
+                    AuditEvent.action == "agent.created",
+                )
+            )
+        ).scalars().all()
+        by_name = {ev.details.get("name"): ev for ev in events}
+        assert by_name["ReqId Missing"].request_id is None
+        assert by_name["ReqId Normal"].request_id == "req-normal-123"
+        assert by_name["ReqId Exact 128"].request_id == exact_128
+        assert "ReqId Too Long" not in by_name
+
+
+async def test_transcript_create_many_no_n_plus_one_selects(
+    api_env: dict[str, object],
+) -> None:
+    """TranscriptRepository.create_many must populate id/created_at without per-row SELECT refresh."""
+    client: AsyncClient = api_env["client"]  # type: ignore[assignment]
+    engine = api_env["engine"]
+    ws_a: uuid.UUID = api_env["ws_a"]  # type: ignore[assignment]
+
+    agent = (
+        await client.post(
+            "/api/v1/agents",
+            headers=_headers(ws_a),
+            json={"name": "Bulk Transcript Agent"},
+        )
+    ).json()
+    call_id = uuid.UUID(
+        (
+            await client.post(
+                "/api/v1/calls",
+                headers=_headers(ws_a),
+                json={
+                    "agent_id": agent["id"],
+                    "started_at": datetime.now(UTC).isoformat(),
+                    "direction": "inbound",
+                },
+            )
+        ).json()["call"]["id"]
+    )
+
+    executed_sql: list[str] = []
+
+    def _capture_sql(conn, cursor, statement, parameters, context, executemany):
+        executed_sql.append(statement.lstrip().upper())
+
+    event.listen(engine.sync_engine, "before_cursor_execute", _capture_sql)
+    try:
+        async with AsyncSession(engine, expire_on_commit=False) as session:
+            segments = [
+                TranscriptSegmentCreateData(
+                    sequence_number=idx,
+                    speaker="agent" if idx % 2 == 0 else "customer",
+                    text=f"Turn {idx}",
+                    start_offset_ms=idx * 100,
+                    end_offset_ms=idx * 100 + 50,
+                )
+                for idx in range(1, 11)
+            ]
+            created = await TranscriptRepository.create_many(
+                session,
+                workspace_id=ws_a,
+                call_id=call_id,
+                segments=segments,
+            )
+            await session.commit()
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", _capture_sql)
+
+    assert len(created) == 10
+    assert all(isinstance(row.id, uuid.UUID) for row in created)
+    assert all(row.created_at.tzinfo is not None for row in created)
+    select_statements = [stmt for stmt in executed_sql if stmt.startswith("SELECT")]
+    assert select_statements == []
+
+
+async def test_agent_and_call_filters_pagination_ordering_and_replay_counts(
+    api_env: dict[str, object],
+) -> None:
+    """Verify agent status/pagination, call filters/ordering, concurrent external_call_id, and replay counts."""
+    client: AsyncClient = api_env["client"]  # type: ignore[assignment]
+    engine = api_env["engine"]
+    ws_a: uuid.UUID = api_env["ws_a"]  # type: ignore[assignment]
+
+    # Agents: status filtering & pagination
+    a1 = (
+        await client.post(
+            "/api/v1/agents",
+            headers=_headers(ws_a),
+            json={"name": "Active Agent 1", "status": "active"},
+        )
+    ).json()
+    a2 = (
+        await client.post(
+            "/api/v1/agents",
+            headers=_headers(ws_a),
+            json={"name": "Inactive Agent", "status": "inactive"},
+        )
+    ).json()
+    a3 = (
+        await client.post(
+            "/api/v1/agents",
+            headers=_headers(ws_a),
+            json={"name": "Active Agent 2", "status": "active"},
+        )
+    ).json()
+
+    r_agents_active = await client.get(
+        "/api/v1/agents?status=active&limit=1&offset=1", headers=_headers(ws_a)
+    )
+    assert r_agents_active.status_code == 200
+    assert r_agents_active.json()["pagination"]["total"] == 2
+    assert r_agents_active.json()["pagination"]["has_more"] is False
+    assert r_agents_active.json()["items"][0]["id"] == a1["id"]
+
+    r_agents_inactive = await client.get(
+        "/api/v1/agents?status=inactive", headers=_headers(ws_a)
+    )
+    assert r_agents_inactive.status_code == 200
+    assert r_agents_inactive.json()["pagination"]["total"] == 1
+    assert r_agents_inactive.json()["items"][0]["id"] == a2["id"]
+
+    # Calls: ingest multiple calls including identical started_at tie-breaker
+    t0 = datetime(2026, 12, 5, 8, 0, 0, tzinfo=UTC)
+    t1 = datetime(2026, 12, 5, 9, 0, 0, tzinfo=UTC)
+    t2 = datetime(2026, 12, 5, 10, 0, 0, tzinfo=UTC)
+
+    c_old = (
+        await client.post(
+            "/api/v1/calls",
+            headers=_headers(ws_a),
+            json={"agent_id": a1["id"], "started_at": t0.isoformat(), "direction": "inbound"},
+        )
+    ).json()["call"]
+    c_tie1 = (
+        await client.post(
+            "/api/v1/calls",
+            headers=_headers(ws_a),
+            json={"agent_id": a1["id"], "started_at": t1.isoformat(), "direction": "inbound"},
+        )
+    ).json()["call"]
+    c_tie2 = (
+        await client.post(
+            "/api/v1/calls",
+            headers=_headers(ws_a),
+            json={"agent_id": a1["id"], "started_at": t1.isoformat(), "direction": "inbound"},
+        )
+    ).json()["call"]
+    c_new = (
+        await client.post(
+            "/api/v1/calls",
+            headers=_headers(ws_a, **{"Idempotency-Key": "replay-count-key"}),
+            json={
+                "agent_id": a3["id"],
+                "external_call_id": "replay-count-ext",
+                "started_at": t2.isoformat(),
+                "direction": "outbound",
+            },
+        )
+    )
+    assert c_new.status_code == 201
+    c_new_body = c_new.json()
+    assert c_new_body["ingestion"]["transcript_segments_created"] == 0
+    assert c_new_body["ingestion"]["current_transcript_segments"] == 0
+    c_new_id = c_new_body["call"]["id"]
+
+    # Append 2 segments later, then replay original POST /calls
+    r_app = await client.post(
+        f"/api/v1/calls/{c_new_id}/transcript",
+        headers=_headers(ws_a),
+        json={
+            "segments": [
+                {
+                    "sequence_number": 1,
+                    "speaker": "customer",
+                    "text": "First",
+                    "start_offset_ms": 0,
+                    "end_offset_ms": 500,
+                },
+                {
+                    "sequence_number": 2,
+                    "speaker": "agent",
+                    "text": "Second",
+                    "start_offset_ms": 600,
+                    "end_offset_ms": 1200,
+                },
+            ]
+        },
+    )
+    assert r_app.status_code == 201
+
+    r_replay_after_append = await client.post(
+        "/api/v1/calls",
+        headers=_headers(ws_a, **{"Idempotency-Key": "replay-count-key"}),
+        json={
+            "agent_id": a3["id"],
+            "external_call_id": "replay-count-ext",
+            "started_at": t2.isoformat(),
+            "direction": "outbound",
+        },
+    )
+    assert r_replay_after_append.status_code == 200
+    assert r_replay_after_append.json()["ingestion"]["transcript_segments_created"] == 0
+    assert r_replay_after_append.json()["ingestion"]["current_transcript_segments"] == 2
+
+    # Concurrent duplicate external_call_id WITHOUT Idempotency-Key
+    ext_only_payload = {
+        "agent_id": a3["id"],
+        "external_call_id": "concurrent-ext-only",
+        "started_at": (t0 - timedelta(minutes=5)).isoformat(),
+        "direction": "web",
+    }
+    ext_r1, ext_r2 = await asyncio.gather(
+        client.post("/api/v1/calls", headers=_headers(ws_a), json=ext_only_payload),
+        client.post("/api/v1/calls", headers=_headers(ws_a), json=ext_only_payload),
+    )
+    assert sorted([ext_r1.status_code, ext_r2.status_code]) == [200, 201]
+    assert ext_r1.json()["call"]["id"] == ext_r2.json()["call"]["id"]
+
+    # Call filters: agent_id, status, valid date range, pagination, ordering (started_at DESC, id DESC)
+    r_by_agent = await client.get(
+        f"/api/v1/calls?agent_id={a1['id']}&status=ingested&limit=2&offset=0",
+        headers=_headers(ws_a),
+    )
+    assert r_by_agent.status_code == 200
+    p1 = r_by_agent.json()
+    assert p1["pagination"]["total"] == 3
+    assert p1["pagination"]["has_more"] is True
+    expected_tie_order = sorted([c_tie1["id"], c_tie2["id"]], reverse=True)
+    assert [item["id"] for item in p1["items"]] == expected_tie_order
+
+    r_by_agent_p2 = await client.get(
+        f"/api/v1/calls?agent_id={a1['id']}&limit=2&offset=2",
+        headers=_headers(ws_a),
+    )
+    assert r_by_agent_p2.status_code == 200
+    assert r_by_agent_p2.json()["pagination"]["has_more"] is False
+    assert [item["id"] for item in r_by_agent_p2.json()["items"]] == [c_old["id"]]
+
+    r_date_range = await client.get(
+        "/api/v1/calls",
+        params={"started_from": t1.isoformat(), "started_to": t2.isoformat()},
+        headers=_headers(ws_a),
+    )
+    assert r_date_range.status_code == 200
+    assert r_date_range.json()["pagination"]["total"] == 3
+
+    r_status_eval = await client.get(
+        "/api/v1/calls?status=evaluated", headers=_headers(ws_a)
+    )
+    assert r_status_eval.status_code == 200
+    assert r_status_eval.json()["pagination"]["total"] == 0
+
+    async with AsyncSession(engine) as session:
+        ext_call_id_uuid = uuid.UUID(ext_r1.json()["call"]["id"])
+        job_cnt = (
+            await session.execute(
+                select(func.count()).select_from(EvaluationJob).where(
+                    EvaluationJob.call_id == ext_call_id_uuid
+                )
+            )
+        ).scalar_one()
+        assert job_cnt == 1
+
+
+async def test_transcript_http_edge_cases_and_pagination(
+    api_env: dict[str, object],
+) -> None:
+    """Verify HTTP-level transcript validation, 404 isolation on POST/GET, and second page."""
+    client: AsyncClient = api_env["client"]  # type: ignore[assignment]
+    ws_a: uuid.UUID = api_env["ws_a"]  # type: ignore[assignment]
+    ws_b: uuid.UUID = api_env["ws_b"]  # type: ignore[assignment]
+
+    agent = (
+        await client.post(
+            "/api/v1/agents", headers=_headers(ws_a), json={"name": "Tx Edge Agent"}
+        )
+    ).json()
+    call_id = (
+        await client.post(
+            "/api/v1/calls",
+            headers=_headers(ws_a),
+            json={
+                "agent_id": agent["id"],
+                "started_at": datetime.now(UTC).isoformat(),
+                "direction": "inbound",
+            },
+        )
+    ).json()["call"]["id"]
+
+    # Empty segments
+    assert (
+        await client.post(
+            f"/api/v1/calls/{call_id}/transcript",
+            headers=_headers(ws_a),
+            json={"segments": []},
+        )
+    ).status_code == 422
+
+    # Negative offset
+    assert (
+        await client.post(
+            f"/api/v1/calls/{call_id}/transcript",
+            headers=_headers(ws_a),
+            json={
+                "segments": [
+                    {
+                        "sequence_number": 1,
+                        "speaker": "agent",
+                        "text": "Neg",
+                        "start_offset_ms": -1,
+                        "end_offset_ms": 100,
+                    }
+                ]
+            },
+        )
+    ).status_code == 422
+
+    # Inverted offset
+    assert (
+        await client.post(
+            f"/api/v1/calls/{call_id}/transcript",
+            headers=_headers(ws_a),
+            json={
+                "segments": [
+                    {
+                        "sequence_number": 1,
+                        "speaker": "agent",
+                        "text": "Inv",
+                        "start_offset_ms": 500,
+                        "end_offset_ms": 100,
+                    }
+                ]
+            },
+        )
+    ).status_code == 422
+
+    # Invalid speaker
+    assert (
+        await client.post(
+            f"/api/v1/calls/{call_id}/transcript",
+            headers=_headers(ws_a),
+            json={
+                "segments": [
+                    {
+                        "sequence_number": 1,
+                        "speaker": "moderator",
+                        "text": "Bad speaker",
+                        "start_offset_ms": 0,
+                        "end_offset_ms": 100,
+                    }
+                ]
+            },
+        )
+    ).status_code == 422
+
+    # Unknown call ID and cross-workspace call ID -> 404 on both POST and GET
+    unknown_id = str(uuid.uuid4())
+    valid_seg_body = {
+        "segments": [
+            {
+                "sequence_number": 1,
+                "speaker": "customer",
+                "text": "Seg 1",
+                "start_offset_ms": 0,
+                "end_offset_ms": 100,
+            },
+            {
+                "sequence_number": 2,
+                "speaker": "agent",
+                "text": "Seg 2",
+                "start_offset_ms": 200,
+                "end_offset_ms": 300,
+            },
+        ]
+    }
+    assert (
+        await client.post(
+            f"/api/v1/calls/{unknown_id}/transcript",
+            headers=_headers(ws_a),
+            json=valid_seg_body,
+        )
+    ).status_code == 404
+    assert (
+        await client.get(
+            f"/api/v1/calls/{unknown_id}/transcript",
+            headers=_headers(ws_a),
+        )
+    ).status_code == 404
+    assert (
+        await client.post(
+            f"/api/v1/calls/{call_id}/transcript",
+            headers=_headers(ws_b),
+            json=valid_seg_body,
+        )
+    ).status_code == 404
+
+    # Append 2 segments and verify page 2
+    assert (
+        await client.post(
+            f"/api/v1/calls/{call_id}/transcript",
+            headers=_headers(ws_a),
+            json=valid_seg_body,
+        )
+    ).status_code == 201
+
+    r_page2 = await client.get(
+        f"/api/v1/calls/{call_id}/transcript?limit=1&offset=1",
+        headers=_headers(ws_a),
+    )
+    assert r_page2.status_code == 200
+    assert r_page2.json()["pagination"] == {
+        "limit": 1,
+        "offset": 1,
+        "total": 2,
+        "has_more": False,
+    }
+    assert r_page2.json()["items"][0]["sequence_number"] == 2
+
+
+async def test_policy_edge_cases_pagination_version_conflict_and_audit_trail(
+    api_env: dict[str, object], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify policy conflicts, filters, pagination, archived errors, IntegrityError mapping, and audit trail."""
+    client: AsyncClient = api_env["client"]  # type: ignore[assignment]
+    engine = api_env["engine"]
+    ws_a: uuid.UUID = api_env["ws_a"]  # type: ignore[assignment]
+
+    r_malformed_invariant = await client.post(
+        "/api/v1/policies",
+        headers=_headers(ws_a),
+        json={
+            "name": "Malformed Invariant Policy",
+            "category": "privacy",
+            "initial_version": {
+                "severity": "high",
+                "evaluation_mode": "deterministic",
+                "rules": {"invariants": [{"id": "valid"}, {}]},
+            },
+        },
+    )
+    assert r_malformed_invariant.status_code == 422
+    assert r_malformed_invariant.json()["error"]["code"] == "VALIDATION_ERROR"
+
+    p1 = (
+        await client.post(
+            "/api/v1/policies",
+            headers=_headers(ws_a),
+            json={
+                "name": "Policy Alpha",
+                "policy_key": "shared-key",
+                "category": "privacy",
+                "initial_version": {
+                    "severity": "high",
+                    "evaluation_mode": "deterministic",
+                    "rules": {"invariants": [{"id": "r1"}]},
+                },
+            },
+        )
+    ).json()
+
+    # Duplicate policy_key -> 409 POLICY_KEY_CONFLICT
+    r_dup_key = await client.post(
+        "/api/v1/policies",
+        headers=_headers(ws_a),
+        json={
+            "name": "Policy Alpha Copy",
+            "policy_key": "shared-key",
+            "category": "privacy",
+            "initial_version": {
+                "severity": "low",
+                "evaluation_mode": "deterministic",
+                "rules": {"invariants": [{"id": "r2"}]},
+            },
+        },
+    )
+    assert r_dup_key.status_code == 409
+    assert r_dup_key.json()["error"]["code"] == "POLICY_KEY_CONFLICT"
+
+    p2 = (
+        await client.post(
+            "/api/v1/policies",
+            headers=_headers(ws_a),
+            json={
+                "name": "Policy Beta",
+                "policy_key": "beta-key",
+                "category": "conduct",
+                "initial_version": {
+                    "severity": "medium",
+                    "evaluation_mode": "semantic",
+                    "rules": {"invariants": [{"id": "r3"}]},
+                },
+            },
+        )
+    ).json()
+
+    # Detail 200
+    r_detail = await client.get(
+        f"/api/v1/policies/{p1['id']}", headers=_headers(ws_a)
+    )
+    assert r_detail.status_code == 200
+    assert r_detail.json()["current_version"]["version_number"] == 1
+
+    # Activate p1 -> filter by status & pagination
+    assert (
+        await client.post(
+            f"/api/v1/policies/{p1['id']}/activate",
+            headers=_headers(ws_a),
+            json={},
+        )
+    ).status_code == 200
+
+    r_active_only = await client.get(
+        "/api/v1/policies?status=active", headers=_headers(ws_a)
+    )
+    assert r_active_only.status_code == 200
+    assert r_active_only.json()["pagination"]["total"] == 1
+    assert r_active_only.json()["items"][0]["id"] == p1["id"]
+
+    r_page1 = await client.get(
+        "/api/v1/policies?limit=1&offset=0", headers=_headers(ws_a)
+    )
+    assert r_page1.status_code == 200
+    assert r_page1.json()["pagination"]["total"] == 2
+    assert r_page1.json()["pagination"]["has_more"] is True
+
+    # Publish 2 more versions on p1 and paginate version history
+    for v_idx in (2, 3):
+        assert (
+            await client.post(
+                f"/api/v1/policies/{p1['id']}/versions",
+                headers=_headers(ws_a),
+                json={
+                    "severity": "high",
+                    "evaluation_mode": "deterministic",
+                    "rules": {"invariants": [{"id": f"r{v_idx}"}]},
+                    "change_summary": f"v{v_idx}",
+                },
+            )
+        ).status_code == 201
+
+    r_ver_p2 = await client.get(
+        f"/api/v1/policies/{p1['id']}/versions?limit=2&offset=2",
+        headers=_headers(ws_a),
+    )
+    assert r_ver_p2.status_code == 200
+    assert r_ver_p2.json()["pagination"] == {
+        "limit": 2,
+        "offset": 2,
+        "total": 3,
+        "has_more": False,
+    }
+    assert [v["version_number"] for v in r_ver_p2.json()["items"]] == [1]
+
+    # Archive p1 -> double archive -> publish version to archived -> 409
+    assert (
+        await client.post(
+            f"/api/v1/policies/{p1['id']}/archive",
+            headers=_headers(ws_a),
+            json={"reason": "Done"},
+        )
+    ).status_code == 200
+
+    r_arch_again = await client.post(
+        f"/api/v1/policies/{p1['id']}/archive",
+        headers=_headers(ws_a),
+        json={},
+    )
+    assert r_arch_again.status_code == 409
+    assert r_arch_again.json()["error"]["code"] == "INVALID_POLICY_TRANSITION"
+
+    r_pub_archived = await client.post(
+        f"/api/v1/policies/{p1['id']}/versions",
+        headers=_headers(ws_a),
+        json={
+            "severity": "low",
+            "evaluation_mode": "deterministic",
+            "rules": {"invariants": [{"id": "blocked"}]},
+        },
+    )
+    assert r_pub_archived.status_code == 409
+    assert r_pub_archived.json()["error"]["code"] == "INVALID_POLICY_TRANSITION"
+
+    # Explicit IntegrityError mapping in PolicyService.publish_version
+    class _FakeUniqueErr(Exception):
+        constraint_name = "uq_policy_versions_policy_version_num"
+
+    async def _fake_publish(*args, **kwargs):
+        raise IntegrityError("stmt", {}, _FakeUniqueErr())
+
+    monkeypatch.setattr(PolicyRepository, "publish_version", _fake_publish)
+    async with AsyncSession(engine) as session:
+        with pytest.raises(PolicyVersionConflictError):
+            await PolicyService.publish_version(
+                session,
+                workspace_id=ws_a,
+                policy_id=uuid.UUID(p2["id"]),
+                request=PolicyVersionCreateInput(
+                    severity="low",
+                    evaluation_mode="deterministic",
+                    rules={"invariants": [{"id": "x"}]},
+                ),
+            )
+        assert session.in_transaction() is False
+
+    # Verify audit_events persistence for agent.created and all 4 policy actions
+    assert (
+        await client.post(
+            "/api/v1/agents", headers=_headers(ws_a), json={"name": "Audit Check Agent"}
+        )
+    ).status_code == 201
+
+    async with AsyncSession(engine) as session:
+        actions = set(
+            (
+                await session.execute(
+                    select(AuditEvent.action).where(AuditEvent.workspace_id == ws_a)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert {
+            "agent.created",
+            "policy.created",
+            "policy.version_published",
+            "policy.activated",
+            "policy.archived",
+        }.issubset(actions)

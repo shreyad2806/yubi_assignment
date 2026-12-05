@@ -36,30 +36,49 @@ def slugify_policy_key(name: str) -> str:
 def _infer_from_rules(
     rules: dict[str, Any],
 ) -> tuple[Severity | None, EvaluationMode | None]:
-    invariants = rules.get("invariants")
-    if not isinstance(invariants, list) or not invariants:
+    if "invariants" not in rules:
+        return None, None
+
+    invariants = rules["invariants"]
+    if not isinstance(invariants, list):
+        raise ValueError("rules.invariants must be a list.")
+    if not invariants:
         return None, None
 
     severities: list[Severity] = []
     modes: set[str] = set()
-    for item in invariants:
+    valid_modes = {
+        EvaluationMode.DETERMINISTIC.value,
+        EvaluationMode.SEMANTIC.value,
+        EvaluationMode.HYBRID.value,
+    }
+    for idx, item in enumerate(invariants):
         if not isinstance(item, dict):
-            continue
-        raw_sev = item.get("severity")
-        if isinstance(raw_sev, str):
+            raise ValueError(f"rules.invariants[{idx}] must be an object.")
+        if not item:
+            raise ValueError(f"rules.invariants[{idx}] must not be empty.")
+
+        if "severity" in item and item["severity"] is not None:
+            raw_sev = item["severity"]
+            if not isinstance(raw_sev, str):
+                raise ValueError(f"rules.invariants[{idx}].severity must be a string.")
             try:
                 severities.append(Severity(raw_sev.strip().lower()))
-            except ValueError:
-                pass
-        raw_mode = item.get("type") or item.get("evaluation_mode")
-        if isinstance(raw_mode, str):
+            except ValueError as exc:
+                raise ValueError(
+                    f"rules.invariants[{idx}].severity '{raw_sev}' is invalid."
+                ) from exc
+
+        raw_mode = item.get("type") if "type" in item else item.get("evaluation_mode")
+        if raw_mode is not None:
+            if not isinstance(raw_mode, str):
+                raise ValueError(f"rules.invariants[{idx}].type must be a string.")
             normalized_mode = raw_mode.strip().lower()
-            if normalized_mode in {
-                EvaluationMode.DETERMINISTIC.value,
-                EvaluationMode.SEMANTIC.value,
-                EvaluationMode.HYBRID.value,
-            }:
-                modes.add(normalized_mode)
+            if normalized_mode not in valid_modes:
+                raise ValueError(
+                    f"rules.invariants[{idx}].type '{raw_mode}' is invalid."
+                )
+            modes.add(normalized_mode)
 
     inferred_severity = (
         max(severities, key=lambda s: _SEVERITY_RANK[s.value]) if severities else None

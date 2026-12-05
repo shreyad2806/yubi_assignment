@@ -80,7 +80,7 @@ class PolicyRepository:
         policy.current_version_id = version.id
         await session.flush()
         await session.refresh(policy)
-        await session.refresh(version)
+        await session.refresh(policy, attribute_names=["current_version"])
         return policy
 
     @staticmethod

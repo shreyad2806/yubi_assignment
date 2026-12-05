@@ -13,6 +13,7 @@ from app.core.exceptions import (
     InvalidPolicyTransitionError,
     PolicyKeyConflictError,
     PolicyNotFoundError,
+    PolicyVersionConflictError,
 )
 from app.core.logging import get_logger
 from app.models.enums import PolicyStatus
@@ -125,19 +126,13 @@ class PolicyService:
             await session.rollback()
             raise
 
-        reloaded = await PolicyRepository.get_by_id(
-            session,
-            workspace_id=workspace_id,
-            policy_id=policy.id,
-        )
-        assert reloaded is not None
         logger.info(
             "policy_created",
             workspace_id=str(workspace_id),
-            policy_id=str(reloaded.id),
-            policy_key=reloaded.policy_key,
+            policy_id=str(policy.id),
+            policy_key=policy.policy_key,
         )
-        return reloaded
+        return policy
 
     @staticmethod
     async def list_policies(
@@ -227,6 +222,11 @@ class PolicyService:
                 },
             )
             await session.commit()
+        except IntegrityError as exc:
+            await session.rollback()
+            if extract_constraint_name(exc) == "uq_policy_versions_policy_version_num":
+                raise PolicyVersionConflictError() from exc
+            raise
         except Exception:
             await session.rollback()
             raise
@@ -299,6 +299,7 @@ class PolicyService:
             previous_status = policy.status
             policy.status = PolicyStatus.ACTIVE.value
             await session.flush()
+            await session.refresh(policy)
 
             await AuditRepository.create(
                 session,
@@ -320,18 +321,12 @@ class PolicyService:
             await session.rollback()
             raise
 
-        reloaded = await PolicyRepository.get_by_id(
-            session,
-            workspace_id=workspace_id,
-            policy_id=policy_id,
-        )
-        assert reloaded is not None
         logger.info(
             "policy_activated",
             workspace_id=str(workspace_id),
             policy_id=str(policy_id),
         )
-        return reloaded
+        return policy
 
     @staticmethod
     async def archive_policy(
@@ -360,6 +355,7 @@ class PolicyService:
             previous_status = policy.status
             policy.status = PolicyStatus.ARCHIVED.value
             await session.flush()
+            await session.refresh(policy)
 
             details: dict[str, object] = {
                 "policy_key": policy.policy_key,
@@ -384,15 +380,9 @@ class PolicyService:
             await session.rollback()
             raise
 
-        reloaded = await PolicyRepository.get_by_id(
-            session,
-            workspace_id=workspace_id,
-            policy_id=policy_id,
-        )
-        assert reloaded is not None
         logger.info(
             "policy_archived",
             workspace_id=str(workspace_id),
             policy_id=str(policy_id),
         )
-        return reloaded
+        return policy

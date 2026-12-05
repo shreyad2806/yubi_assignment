@@ -89,6 +89,7 @@ async def ingest_call(
         ingestion=CallIngestionMeta(
             status="replayed" if result.is_replay else "accepted",
             transcript_segments_created=result.transcript_segments_created,
+            current_transcript_segments=result.current_transcript_segments,
             evaluation_job_id=result.evaluation_job_id,
             evaluation_status="queued",
         ),

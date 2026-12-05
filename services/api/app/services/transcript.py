@@ -19,11 +19,45 @@ from app.repositories.audit import AuditRepository
 from app.repositories.base import extract_constraint_name
 from app.repositories.call import CallRepository
 from app.repositories.transcript import TranscriptRepository, TranscriptSegmentCreateData
-from app.schemas.transcript import TranscriptIngestRequest
+from app.schemas.transcript import TranscriptIngestRequest, TranscriptSegmentCreate
 
 logger = get_logger(__name__)
 
 SEGMENT_DURATION_TOLERANCE_MS = 2000
+
+
+def validate_segments_against_duration(
+    segments: list[TranscriptSegmentCreate],
+    *,
+    duration_seconds: int | None,
+) -> list[TranscriptSegmentCreateData]:
+    """Validate segment end offsets against call duration and build repository DTOs."""
+    if duration_seconds is not None:
+        max_allowed_ms = duration_seconds * 1000 + SEGMENT_DURATION_TOLERANCE_MS
+        for seg in segments:
+            if seg.end_offset_ms > max_allowed_ms:
+                raise DomainValidationError(
+                    "Transcript segment end_offset_ms exceeds call duration.",
+                    details={
+                        "sequence_number": seg.sequence_number,
+                        "end_offset_ms": seg.end_offset_ms,
+                        "max_allowed_ms": max_allowed_ms,
+                    },
+                )
+
+    return [
+        TranscriptSegmentCreateData(
+            sequence_number=seg.sequence_number,
+            speaker=seg.speaker.value,
+            speaker_label=seg.speaker_label,
+            text=seg.text,
+            start_offset_ms=seg.start_offset_ms,
+            end_offset_ms=seg.end_offset_ms,
+            confidence=seg.confidence,
+            metadata=seg.metadata,
+        )
+        for seg in segments
+    ]
 
 
 class TranscriptService:
@@ -48,18 +82,10 @@ class TranscriptService:
         if call is None:
             raise CallNotFoundError()
 
-        if call.duration_seconds is not None:
-            max_allowed_ms = call.duration_seconds * 1000 + SEGMENT_DURATION_TOLERANCE_MS
-            for seg in request.segments:
-                if seg.end_offset_ms > max_allowed_ms:
-                    raise DomainValidationError(
-                        "Transcript segment end_offset_ms exceeds call duration.",
-                        details={
-                            "sequence_number": seg.sequence_number,
-                            "end_offset_ms": seg.end_offset_ms,
-                            "max_allowed_ms": max_allowed_ms,
-                        },
-                    )
+        segment_inputs = validate_segments_against_duration(
+            request.segments,
+            duration_seconds=call.duration_seconds,
+        )
 
         requested_seqs = [seg.sequence_number for seg in request.segments]
         conflicts = await TranscriptRepository.existing_sequence_numbers(
@@ -72,20 +98,6 @@ class TranscriptService:
             raise TranscriptSequenceConflictError(
                 conflicting_sequences=sorted(conflicts)
             )
-
-        segment_inputs = [
-            TranscriptSegmentCreateData(
-                sequence_number=seg.sequence_number,
-                speaker=seg.speaker.value,
-                speaker_label=seg.speaker_label,
-                text=seg.text,
-                start_offset_ms=seg.start_offset_ms,
-                end_offset_ms=seg.end_offset_ms,
-                confidence=seg.confidence,
-                metadata=seg.metadata,
-            )
-            for seg in request.segments
-        ]
 
         try:
             created = await TranscriptRepository.create_many(
