@@ -2,11 +2,11 @@
 import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { LayoutDashboard, PhoneCall, FlaskConical, ClipboardList, ScrollText, Settings, ShieldCheck, Menu, Search, X } from "lucide-react";
+import { LayoutDashboard, PhoneCall, FlaskConical, ClipboardList, ScrollText, Settings, ShieldCheck, Menu, Search, X, PlayCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 export const NAV = [
  { href:"/",label:"Overview",Icon:LayoutDashboard },{ href:"/calls",label:"Calls",Icon:PhoneCall },
- { href:"/evaluations",label:"Evaluations",Icon:FlaskConical },{ href:"/policies",label:"Policies",Icon:ClipboardList },
+ { href:"/evaluations",label:"Evaluations",Icon:FlaskConical },{ href:"/try-voiceguard",label:"Try VoiceGuard",Icon:PlayCircle },{ href:"/policies",label:"Policies",Icon:ClipboardList },
  { href:"/audit",label:"Audit Log",Icon:ScrollText },{ href:"/settings",label:"Settings",Icon:Settings },
 ] as const;
 function isActive(pathname:string,href:string){return href==="/" ? pathname==="/" : pathname===href || pathname.startsWith(href+"/");}
