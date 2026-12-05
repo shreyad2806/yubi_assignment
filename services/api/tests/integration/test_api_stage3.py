@@ -1582,8 +1582,14 @@ async def test_evaluator_csv_import_validation_and_workspace_isolation(
     assert duplicate.status_code == 422
     assert "duplicate external_call_id" in duplicate.text
 
+    foreign_agent_response = await client.post(
+        "/api/v1/agents", headers=_headers(ws_b),
+        json={"name": "Foreign Workspace Agent", "external_agent_id": "foreign-quickstart-agent"},
+    )
+    assert foreign_agent_response.status_code == 201
+    foreign_agent_id = foreign_agent_response.json()["id"]
     invalid_agent = await client.post(
-        f"/api/v1/demo-imports?agent_id={uuid.uuid4()}",
+        f"/api/v1/demo-imports?agent_id={foreign_agent_id}",
         headers={**_headers(ws_a), "Content-Type": "text/csv"},
         content=header + valid_row,
     )
