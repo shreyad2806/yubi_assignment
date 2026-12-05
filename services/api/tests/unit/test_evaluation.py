@@ -216,6 +216,55 @@ def test_semantic_review_never_overrides_deterministic_violation() -> None:
     assert result.policy_results[0].findings[1].outcome == PolicyOutcome.NEEDS_REVIEW.value
 
 
+@pytest.mark.parametrize(
+    "mode",
+    [EvaluationMode.SEMANTIC.value, EvaluationMode.HYBRID.value],
+)
+def test_semantic_and_hybrid_policies_remain_needs_review(
+    mode: str,
+) -> None:
+    invariants = [
+        {
+            "id": "semantic_review",
+            "type": "semantic",
+        }
+    ]
+    if mode == EvaluationMode.HYBRID.value:
+        invariants.insert(
+            0,
+            {
+                "id": "deterministic_compliant",
+                "type": "deterministic",
+                "condition": {
+                    "operator": "must_contain",
+                    "phrase": "hello",
+                },
+            },
+        )
+    policy = _policy(
+        {"invariants": invariants},
+        mode=mode,
+    )
+    result = EvaluationService.evaluate(
+        _inputs(
+            policy,
+            TranscriptInput(
+                segment_id=uuid4(),
+                sequence_number=0,
+                speaker="agent",
+                text="Hello there.",
+                start_offset_ms=0,
+                end_offset_ms=1000,
+            ),
+        )
+    )
+
+    assert result.overall_outcome == EvaluationOverallOutcome.NEEDS_REVIEW.value
+    assert result.policy_results[0].outcome == PolicyOutcome.NEEDS_REVIEW.value
+    semantic_result = result.policy_results[0].findings[-1]
+    assert semantic_result.outcome == PolicyOutcome.NEEDS_REVIEW.value
+
+
 def test_deterministic_invariant_requires_supported_condition() -> None:
     policy = _policy({"invariants": [{"id": "missing_condition"}]})
 

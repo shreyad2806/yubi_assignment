@@ -14,6 +14,7 @@ import asyncio
 import hashlib
 import json
 from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 from sqlalchemy import select
 
@@ -24,8 +25,9 @@ from app.models.audit import AuditEvent
 from app.models.call import Call
 from app.models.enums import (
     CallDirection, CallStatus, EvaluationJobStatus, EvaluationMode,
-    PolicyStatus, Severity, SpeakerRole, TranscriptStatus,
+    EvaluationRunTrigger, PolicyStatus, Severity, SpeakerRole, TranscriptStatus,
 )
+from app.models.evaluation import EvaluationRun, EvaluationRunPolicy
 from app.models.job import EvaluationJob
 from app.models.policy import Policy, PolicyVersion
 from app.models.transcript import TranscriptSegment
@@ -102,24 +104,58 @@ async def seed_policies(session, workspace):
          "The agent should offer a human representative when needed."),
     ]
     for key, name, category, severity, rules, rationale in definitions:
+        policy_rules = {"invariants": [{"id": key, **rules}]}
         policy = await session.scalar(select(Policy).where(
             Policy.workspace_id == workspace.id, Policy.policy_key == key,
         ))
-        if policy is not None:
-            continue
-        policy = Policy(
-            workspace_id=workspace.id, policy_key=key, name=name, category=category,
-            description=rationale, status=PolicyStatus.ACTIVE.value,
+        if policy is None:
+            policy = Policy(
+                workspace_id=workspace.id, policy_key=key, name=name, category=category,
+                description=rationale, status=PolicyStatus.ACTIVE.value,
+            )
+            session.add(policy)
+            await session.flush()
+
+        latest_version = await session.scalar(
+            select(PolicyVersion)
+            .where(
+                PolicyVersion.workspace_id == workspace.id,
+                PolicyVersion.policy_id == policy.id,
+            )
+            .order_by(PolicyVersion.version_number.desc())
+            .limit(1)
         )
-        session.add(policy)
-        await session.flush()
+        if (
+            latest_version is not None
+            and latest_version.severity == severity
+            and latest_version.evaluation_mode == EvaluationMode.DETERMINISTIC.value
+            and latest_version.rule_definition == policy_rules
+        ):
+            if policy.current_version_id != latest_version.id:
+                policy.current_version_id = latest_version.id
+                await session.flush()
+            continue
+
+        version_number = (
+            latest_version.version_number + 1 if latest_version is not None else 1
+        )
         version = PolicyVersion(
-            workspace_id=workspace.id, policy_id=policy.id, version_number=1,
-            version_label="1.0.0", severity=severity,
+            workspace_id=workspace.id, policy_id=policy.id,
+            version_number=version_number,
+            version_label=f"{version_number}.0.0", severity=severity,
             evaluation_mode=EvaluationMode.DETERMINISTIC.value,
-            rule_definition=rules, change_summary="Initial synthetic demo policy.",
+            rule_definition=policy_rules,
+            change_summary=(
+                "Corrected synthetic demo invariant structure."
+                if latest_version is not None
+                else "Initial synthetic demo policy."
+            ),
             rationale=rationale,
-            content_hash=policy_hash(severity, EvaluationMode.DETERMINISTIC.value, rules),
+            content_hash=policy_hash(
+                severity,
+                EvaluationMode.DETERMINISTIC.value,
+                policy_rules,
+            ),
             is_published=True,
         )
         session.add(version)
@@ -191,7 +227,7 @@ async def seed_calls(session, workspace, agent):
             workspace_id=workspace.id, call_id=call.id,
             status=EvaluationJobStatus.PENDING.value, priority=100,
             attempts=0, max_attempts=3,
-            payload={"trigger": "synthetic_demo_seed", "seed_version": 1},
+            payload={"trigger": EvaluationRunTrigger.BATCH.value, "seed_version": 1},
         ))
         session.add(AuditEvent(
             workspace_id=workspace.id, action="call.ingested", entity_type="call",
@@ -199,7 +235,133 @@ async def seed_calls(session, workspace, agent):
             details={"synthetic": True, "external_call_id": external_id},
         ))
         created += 1
+    await session.flush()
     return created
+
+
+async def queue_stale_demo_evaluations(session, workspace):
+    """Queue one new batch evaluation where the latest run used stale policy versions."""
+    active_policy_versions = set(
+        (
+            await session.scalars(
+                select(PolicyVersion.id)
+                .join(
+                    Policy,
+                    (Policy.workspace_id == PolicyVersion.workspace_id)
+                    & (Policy.id == PolicyVersion.policy_id)
+                    & (Policy.current_version_id == PolicyVersion.id),
+                )
+                .where(
+                    Policy.workspace_id == workspace.id,
+                    Policy.status == PolicyStatus.ACTIVE.value,
+                    PolicyVersion.is_published.is_(True),
+                )
+            )
+        ).all()
+    )
+    calls = (
+        await session.scalars(
+            select(Call)
+            .where(
+                Call.workspace_id == workspace.id,
+                Call.external_call_id.like("voiceguard-demo-call-%"),
+            )
+            .order_by(Call.started_at.asc(), Call.id.asc())
+        )
+    ).all()
+    if not calls:
+        return 0
+
+    call_ids = [call.id for call in calls]
+    active_call_ids = set(
+        (
+            await session.scalars(
+                select(EvaluationJob.call_id).where(
+                    EvaluationJob.workspace_id == workspace.id,
+                    EvaluationJob.call_id.in_(call_ids),
+                    EvaluationJob.status.in_(
+                        [
+                            EvaluationJobStatus.PENDING.value,
+                            EvaluationJobStatus.PROCESSING.value,
+                        ]
+                    ),
+                )
+            )
+        ).all()
+    )
+    runs = (
+        await session.scalars(
+            select(EvaluationRun)
+            .where(
+                EvaluationRun.workspace_id == workspace.id,
+                EvaluationRun.call_id.in_(call_ids),
+            )
+            .order_by(
+                EvaluationRun.call_id.asc(),
+                EvaluationRun.created_at.desc(),
+                EvaluationRun.id.desc(),
+            )
+        )
+    ).all()
+    latest_runs = {}
+    for run in runs:
+        latest_runs.setdefault(run.call_id, run)
+
+    latest_run_ids = [run.id for run in latest_runs.values()]
+    versions_by_run: dict[UUID, set[UUID]] = {}
+    if latest_run_ids:
+        policy_results = (
+            await session.execute(
+                select(
+                    EvaluationRunPolicy.evaluation_run_id,
+                    EvaluationRunPolicy.policy_version_id,
+                ).where(
+                    EvaluationRunPolicy.workspace_id == workspace.id,
+                    EvaluationRunPolicy.evaluation_run_id.in_(latest_run_ids),
+                )
+            )
+        ).all()
+        for run_id, version_id in policy_results:
+            versions_by_run.setdefault(run_id, set()).add(version_id)
+
+    queued = 0
+    for call in calls:
+        if call.id in active_call_ids:
+            continue
+        latest_run = latest_runs.get(call.id)
+        if (
+            latest_run is not None
+            and versions_by_run.get(latest_run.id, set()) == active_policy_versions
+        ):
+            continue
+
+        job = EvaluationJob(
+            workspace_id=workspace.id,
+            call_id=call.id,
+            status=EvaluationJobStatus.PENDING.value,
+            attempts=0,
+            max_attempts=get_settings().WORKER_MAX_ATTEMPTS,
+            payload={
+                "trigger": EvaluationRunTrigger.BATCH.value,
+                "seed_version": 1,
+                "reason": "demo_policy_versions_changed",
+            },
+        )
+        session.add(job)
+        await session.flush()
+        session.add(AuditEvent(
+            workspace_id=workspace.id,
+            action="evaluation_job.queued",
+            entity_type="evaluation_job",
+            entity_id=job.id,
+            call_id=call.id,
+            details={
+                "trigger": EvaluationRunTrigger.BATCH.value,
+                "reason": "demo_policy_versions_changed",
+            },
+        ))
+        queued += 1
+    return queued
 
 
 async def seed_demo():
@@ -212,9 +374,11 @@ async def seed_demo():
                 agent = await seed_identity(session, workspace)
                 await seed_policies(session, workspace)
                 created = await seed_calls(session, workspace, agent)
+                requeued = await queue_stale_demo_evaluations(session, workspace)
                 print(f"Demo workspace: {workspace.slug}")
                 print(f"Agent: {agent.name}")
                 print(f"New calls queued: {created}")
+                print(f"Stale policy evaluations queued: {requeued}")
                 print("Seed is idempotent; existing demo records were preserved.")
     finally:
         await engine.dispose()

@@ -46,6 +46,11 @@ from app.services.call import CallIngestionService
 from app.services.evaluation import EvaluationInputChangedError, EvaluationService
 from app.services.transcript import TranscriptService
 from app.worker import EvaluationWorker
+from scripts.seed_demo import (
+    queue_stale_demo_evaluations,
+    seed_calls,
+    seed_policies,
+)
 
 
 def _test_database_url() -> str:
@@ -256,6 +261,266 @@ async def test_ingestion_to_evaluation_findings_evidence_and_audit(
     assert "evaluation_job.claimed" in actions
     assert "evaluation_job.completed" in actions
     assert "evaluation.completed" in actions
+
+
+async def test_synthetic_demo_policies_produce_violation_evidence_and_compliant_pass(
+    sessions: async_sessionmaker[AsyncSession],
+    worker_settings: Settings,
+) -> None:
+    workspace_id = uuid.uuid4()
+    async with sessions() as session:
+        async with session.begin():
+            workspace = Workspace(
+                id=workspace_id,
+                name="Synthetic Demo Evaluation Test",
+                slug=f"synthetic-eval-{workspace_id.hex}",
+            )
+            session.add(workspace)
+            await session.flush()
+            agent = Agent(
+                workspace_id=workspace_id,
+                name="Synthetic Demo Agent",
+                status="active",
+            )
+            session.add(agent)
+            await session.flush()
+            await seed_policies(session, workspace)
+            created = await seed_calls(session, workspace, agent)
+            await seed_policies(session, workspace)
+            version_count = await session.scalar(
+                select(func.count())
+                .select_from(PolicyVersion)
+                .where(PolicyVersion.workspace_id == workspace_id)
+            )
+    assert created == 24
+    assert version_count == 3
+
+    worker = _worker(
+        sessions,
+        worker_settings,
+        "synthetic-demo-worker",
+        workspace_id,
+    )
+    assert await worker.drain() == 24
+
+    async with sessions() as session:
+        violating_call = (
+            await session.execute(
+                select(Call).where(
+                    Call.workspace_id == workspace_id,
+                    Call.external_call_id == "voiceguard-demo-call-002",
+                )
+            )
+        ).scalar_one()
+        compliant_call = (
+            await session.execute(
+                select(Call).where(
+                    Call.workspace_id == workspace_id,
+                    Call.external_call_id == "voiceguard-demo-call-001",
+                )
+            )
+        ).scalar_one()
+        violation_run = (
+            await session.execute(
+                select(EvaluationRun).where(
+                    EvaluationRun.workspace_id == workspace_id,
+                    EvaluationRun.call_id == violating_call.id,
+                )
+            )
+        ).scalar_one()
+        compliant_run = (
+            await session.execute(
+                select(EvaluationRun).where(
+                    EvaluationRun.workspace_id == workspace_id,
+                    EvaluationRun.call_id == compliant_call.id,
+                )
+            )
+        ).scalar_one()
+        findings = (
+            await session.execute(
+                select(Finding)
+                .where(
+                    Finding.workspace_id == workspace_id,
+                    Finding.call_id == violating_call.id,
+                )
+            )
+        ).scalars().all()
+        compliant_findings = (
+            await session.execute(
+                select(Finding)
+                .where(
+                    Finding.workspace_id == workspace_id,
+                    Finding.call_id == compliant_call.id,
+                )
+            )
+        ).scalars().all()
+        evidence_rows = (
+            await session.execute(
+                select(EvidenceSpan, TranscriptSegment)
+                .join(
+                    TranscriptSegment,
+                    (TranscriptSegment.workspace_id == EvidenceSpan.workspace_id)
+                    & (TranscriptSegment.call_id == EvidenceSpan.call_id)
+                    & (TranscriptSegment.id == EvidenceSpan.transcript_segment_id),
+                )
+                .where(
+                    EvidenceSpan.workspace_id == workspace_id,
+                    EvidenceSpan.call_id == violating_call.id,
+                )
+            )
+        ).all()
+
+    assert violation_run.overall_outcome == "violation"
+    assert violation_run.status == "completed"
+    assert len(findings) == 1
+    assert findings[0].rule_key == "no_payment_credentials"
+    assert findings[0].source == "deterministic"
+    assert compliant_run.overall_outcome == "pass"
+    assert compliant_run.status == "completed"
+    assert compliant_findings == []
+    assert len(evidence_rows) == 1
+    evidence, segment = evidence_rows[0]
+    assert segment.text[evidence.char_start:evidence.char_end] == evidence.quoted_text
+    assert evidence.quoted_text.casefold() == "share your full card number"
+    assert evidence.char_start >= 0
+    assert evidence.char_end > evidence.char_start
+    assert segment.start_offset_ms <= evidence.start_offset_ms
+    assert evidence.end_offset_ms <= segment.end_offset_ms
+
+
+async def test_corrected_demo_policy_versions_requeue_stale_calls_idempotently(
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    workspace_id = uuid.uuid4()
+    now = datetime.now(UTC)
+    legacy_rules = {
+        "condition": {
+            "operator": "must_contain",
+            "phrase": "AI assistant",
+            "speaker": "agent",
+        }
+    }
+    async with sessions() as session:
+        async with session.begin():
+            workspace = Workspace(
+                id=workspace_id,
+                name="Legacy Synthetic Demo Workspace",
+                slug=f"legacy-demo-{workspace_id.hex}",
+            )
+            agent = Agent(
+                workspace_id=workspace_id,
+                name="Legacy Synthetic Agent",
+                status="active",
+            )
+            policy = Policy(
+                workspace_id=workspace_id,
+                policy_key="disclose_ai_identity",
+                name="AI identity disclosure",
+                category="transparency",
+                status="active",
+            )
+            session.add_all([workspace, agent, policy])
+            await session.flush()
+            old_version = PolicyVersion(
+                workspace_id=workspace_id,
+                policy_id=policy.id,
+                version_number=1,
+                severity="high",
+                evaluation_mode="deterministic",
+                rule_definition=legacy_rules,
+                content_hash="a" * 64,
+                is_published=True,
+            )
+            call = Call(
+                workspace_id=workspace_id,
+                agent_id=agent.id,
+                external_call_id="voiceguard-demo-call-001",
+                direction="inbound",
+                started_at=now,
+                transcript_status="available",
+            )
+            session.add_all([old_version, call])
+            await session.flush()
+            policy.current_version_id = old_version.id
+            old_run = EvaluationRun(
+                workspace_id=workspace_id,
+                call_id=call.id,
+                trigger_type="batch",
+                status="partial",
+                overall_outcome="needs_review",
+                engine_version="legacy",
+                policy_snapshot_hash="b" * 64,
+                total_policies=1,
+                needs_review_count=1,
+                started_at=now,
+                completed_at=now,
+                duration_ms=0,
+            )
+            session.add(old_run)
+            await session.flush()
+            old_policy_result = EvaluationRunPolicy(
+                workspace_id=workspace_id,
+                evaluation_run_id=old_run.id,
+                policy_version_id=old_version.id,
+                status="skipped",
+                outcome="not_applicable",
+                evaluation_details={"reason": "no_invariants_defined"},
+            )
+            session.add(old_policy_result)
+            await session.flush()
+            old_job = EvaluationJob(
+                workspace_id=workspace_id,
+                call_id=call.id,
+                evaluation_run_id=old_run.id,
+                status="completed",
+                attempts=1,
+                max_attempts=3,
+                payload={"trigger": "batch"},
+            )
+            session.add(old_job)
+            await session.flush()
+
+            await seed_policies(session, workspace)
+            queued_first = await queue_stale_demo_evaluations(session, workspace)
+            await seed_policies(session, workspace)
+            queued_second = await queue_stale_demo_evaluations(session, workspace)
+
+            versions = (
+                await session.scalars(
+                    select(PolicyVersion)
+                    .where(
+                        PolicyVersion.workspace_id == workspace_id,
+                        PolicyVersion.policy_id == policy.id,
+                    )
+                    .order_by(PolicyVersion.version_number)
+                )
+            ).all()
+            jobs = (
+                await session.scalars(
+                    select(EvaluationJob)
+                    .where(
+                        EvaluationJob.workspace_id == workspace_id,
+                        EvaluationJob.call_id == call.id,
+                    )
+                    .order_by(EvaluationJob.created_at, EvaluationJob.id)
+                )
+            ).all()
+
+    assert queued_first == 1
+    assert queued_second == 0
+    assert len(versions) == 2
+    assert versions[0].rule_definition == legacy_rules
+    assert versions[1].version_number == 2
+    assert versions[1].rule_definition["invariants"][0]["condition"] == (
+        legacy_rules["condition"]
+    )
+    assert policy.current_version_id == versions[1].id
+    assert len(jobs) == 2
+    assert jobs[0].status == "completed"
+    assert jobs[0].evaluation_run_id == old_run.id
+    assert jobs[1].status == "pending"
+    assert jobs[1].payload["trigger"] == "batch"
+    assert jobs[1].payload["reason"] == "demo_policy_versions_changed"
 
 
 async def test_absence_check_with_pending_transcript_requires_review(
