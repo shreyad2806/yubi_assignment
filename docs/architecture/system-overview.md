@@ -10,20 +10,17 @@
 ## High-level flow
 
 ```text
-Call Ingestion -> Persistence -> Audit Event + Evaluation Job -> Future Evaluation Worker
+Call Ingestion -> Persistence -> Audit Event + Evaluation Job -> Evaluation Worker -> Results + Audit
 ```
 
 1. Receive call metadata and optional transcript segments (`POST /api/v1/calls`) scoped by workspace context.
 2. Validate schema, tenant scope, timestamps, duration consistency, and idempotency (`Idempotency-Key` / `external_call_id` + SHA-256 request fingerprint).
 3. Persist call, ordered transcript segments, append-only `AuditEvent`, and a pending `EvaluationJob` atomically in PostgreSQL. *(Stage 3 stops here; call ingestion never fabricates evaluation verdicts or marks calls as evaluated.)*
-4. **Future evaluation worker (not yet implemented in Stage 3):**
-   - Normalize transcript while preserving original segment offsets.
-   - Run deterministic policy checks.
-   - Run semantic evaluators for contextual policies.
-   - Validate evaluator output against a strict result schema.
-   - Merge findings, apply severity and confidence rules, and enforce mandatory invariants.
-   - Persist evaluation, findings, evidence, and audit metadata.
-   - Publish aggregate metrics and make results available to the console.
+4. **Evaluation worker:**
+   - Atomically claim PostgreSQL jobs with `FOR UPDATE SKIP LOCKED`, renew/recover leases, and audit retries or terminal failures.
+   - Evaluate active immutable policy versions against the call transcript. Literal deterministic conditions support `must_contain` and `must_not_contain`, with optional speaker filtering and original transcript offsets retained in evidence. Absence-based checks require a non-empty available transcript; incomplete input yields `needs_review`.
+   - Persist evaluation runs, policy results, findings, evidence spans, call status, job completion, and audit events in one transaction after rechecking live claim ownership.
+   - Semantic and hybrid invariants that require an unavailable semantic provider produce `needs_review`; they never become an automatic pass and cannot override deterministic violations.
 
 ## Key design rule
 

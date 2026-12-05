@@ -207,6 +207,20 @@ Example request:
 - **No fabricated evaluation**: Ingested calls always receive `status = "ingested"` and one pending `EvaluationJob` (`evaluation_status = "queued"`). Stage 3 does **not** run evaluators, create `evaluation_runs`, or emit `findings`.
 - **Transcript append-only**: `POST /api/v1/calls/{call_id}/transcript` appends new positive `sequence_number` segments atomically; existing sequence numbers cannot be overwritten (`409 TRANSCRIPT_SEQUENCE_CONFLICT`).
 
+### Background queue lifecycle
+
+The PostgreSQL worker supports atomic `FOR UPDATE SKIP LOCKED` claims, expiring leases, exponential retry backoff, and terminal job/call failure after the configured per-job attempt limit. Successful evaluation results are persisted transactionally only while the worker still owns a live claim. `WORKER_MAX_ATTEMPTS`, `WORKER_LEASE_SECONDS`, `WORKER_RETRY_BASE_SECONDS`, and `WORKER_RETRY_MAX_SECONDS` configure new jobs and queue timing.
+
+Run the worker from `services/api`:
+
+```powershell
+uv run python -m app.worker --mode once
+uv run python -m app.worker --mode drain
+uv run python -m app.worker --mode continuous --poll-interval 1
+```
+
+Deterministic invariants use `condition.operator` (`must_contain` or `must_not_contain`) and a literal `condition.phrase`; optional `condition.speaker` restricts matching to a transcript speaker role. Matching is case-insensitive within each segment and evidence retains character and segment time offsets. Absence-based checks require a non-empty available transcript; incomplete transcript data produces `needs_review`, not a pass or an unsupported violation. Semantic and hybrid invariants are not evaluated by a model because no semantic provider is configured; they create explicit `needs_review` results, and deterministic violations remain violations.
+
 Example call ingestion request:
 
 ```json

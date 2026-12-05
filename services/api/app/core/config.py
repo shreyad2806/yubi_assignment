@@ -7,7 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 VALID_ENVIRONMENTS = frozenset({"development", "staging", "production", "test"})
@@ -52,6 +52,10 @@ class Settings(BaseSettings):
     DB_POOL_TIMEOUT: int = Field(default=30, ge=1, le=300)
     DB_POOL_PRE_PING: bool = Field(default=True)
     DB_ECHO: bool = Field(default=False)
+    WORKER_MAX_ATTEMPTS: int = Field(default=3, ge=1, le=100)
+    WORKER_LEASE_SECONDS: int = Field(default=120, ge=5, le=3600)
+    WORKER_RETRY_BASE_SECONDS: int = Field(default=10, ge=1, le=3600)
+    WORKER_RETRY_MAX_SECONDS: int = Field(default=3600, ge=1, le=86400)
 
     LOG_LEVEL: str = Field(default="INFO")
     LOG_FORMAT: Literal["json", "console"] | None = Field(default=None)
@@ -59,6 +63,15 @@ class Settings(BaseSettings):
     CORS_ORIGINS: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: ["http://localhost:3000"]
     )
+
+    @model_validator(mode="after")
+    def _validate_worker_retry_limits(self) -> Settings:
+        if self.WORKER_RETRY_MAX_SECONDS < self.WORKER_RETRY_BASE_SECONDS:
+            raise ValueError(
+                "WORKER_RETRY_MAX_SECONDS must be greater than or equal to "
+                "WORKER_RETRY_BASE_SECONDS."
+            )
+        return self
 
     @field_validator("APP_ENV", mode="before")
     @classmethod

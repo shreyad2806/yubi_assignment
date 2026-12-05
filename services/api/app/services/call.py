@@ -161,6 +161,7 @@ class CallIngestionService:
         idempotency_key: str | None = None,
         request_id: str | None = None,
         ip_address: str | None = None,
+        max_attempts: int = 3,
     ) -> CallIngestResult:
         """Ingest a call atomically without running evaluation or creating findings."""
         normalized_key = (
@@ -255,6 +256,7 @@ class CallIngestionService:
                 session,
                 workspace_id=workspace_id,
                 call_id=call.id,
+                max_attempts=max_attempts,
                 payload={
                     "trigger": "ingestion",
                     "initial_transcript_segments": segments_created,

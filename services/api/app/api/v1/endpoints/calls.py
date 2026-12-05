@@ -80,6 +80,7 @@ async def ingest_call(
         idempotency_key=idempotency_key,
         request_id=request_id,
         ip_address=ip_address,
+        max_attempts=request.app.state.settings.WORKER_MAX_ATTEMPTS,
     )
     response.status_code = (
         status.HTTP_200_OK if result.is_replay else status.HTTP_201_CREATED

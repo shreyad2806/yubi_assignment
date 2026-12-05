@@ -118,6 +118,8 @@ def test_env_file_loading(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
         ("DATABASE_URL", "postgresql+psycopg://user:pass@localhost:5432/db"),
         ("DATABASE_URL", "   "),
         ("DB_POOL_SIZE", 0),
+        ("WORKER_MAX_ATTEMPTS", 0),
+        ("WORKER_LEASE_SECONDS", 0),
     ],
 )
 def test_invalid_settings_raise_validation_error(
@@ -133,3 +135,12 @@ def test_get_database_url_requires_value() -> None:
     settings = Settings(_env_file=None, DATABASE_URL=None)
     with pytest.raises(ValueError, match="DATABASE_URL"):
         settings.get_database_url()
+
+
+def test_worker_retry_max_must_not_be_less_than_base() -> None:
+    with pytest.raises(ValidationError, match="WORKER_RETRY_MAX_SECONDS"):
+        Settings(
+            _env_file=None,
+            WORKER_RETRY_BASE_SECONDS=20,
+            WORKER_RETRY_MAX_SECONDS=10,
+        )
