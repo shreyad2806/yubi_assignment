@@ -36,7 +36,6 @@ async def verify_demo() -> None:
                     select(func.count()).select_from(model).where(*criteria)
                 ) or 0)
 
-            scope = model_scope = []
             calls = await count(Call, Call.workspace_id == workspace.id)
             jobs_completed = await count(
                 EvaluationJob, EvaluationJob.workspace_id == workspace.id,
