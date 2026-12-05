@@ -1,6 +1,6 @@
 # VoiceGuard Web Console
 
-Next.js (App Router, TypeScript strict) operations console for VoiceGuard. Implements `docs/product/frontend-design.md`. **No backend**: all data is deterministic synthetic demo data behind typed service functions in `src/lib/api`.
+Next.js (App Router, TypeScript strict) operations console for VoiceGuard. The dashboard, calls, evaluations, policies, audit, and settings screens use workspace-scoped FastAPI endpoints. The Try VoiceGuard page imports synthetic CSV datasets and displays persisted asynchronous evaluation progress.
 
 ## Run
 
@@ -12,6 +12,8 @@ npm run lint && npm run typecheck && npm test && npm run build
 ```
 
 ## Screens
+
+| `/try-voiceguard` | Evaluator quickstart: download synthetic CSVs, select a workspace agent, import calls, and monitor persisted evaluation outcomes |
 
 | Route | Screen |
 |---|---|
@@ -26,8 +28,8 @@ npm run lint && npm run typecheck && npm test && npm run build
 ## Structure
 
 - `src/lib/types` domain types (mirror `docs/architecture/domain-model.md`)
-- `src/lib/mock-data` seeded generators: one dataset feeds every screen
-- `src/lib/api` service layer to swap for real endpoints
+- `src/lib/mock-data` contains legacy fixtures used only by components not yet migrated
+- `src/lib/api` contains the typed workspace-scoped HTTP client
 - `src/components` reusable UI (`DataTable`, `Modal`, `Tabs`, badges, charts, `TranscriptViewer`, `FindingCard`, `EvaluationStageTimeline`, `PolicyForm`)
 
 ## Honesty rules enforced in the UI
