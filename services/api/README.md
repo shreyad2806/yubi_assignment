@@ -259,3 +259,32 @@ Example call ingestion request:
 - `POST /api/v1/policies/{policy_id}/archive` (`200 OK`, transitions to `archived` while retaining all versions)
 
 > **Immutability:** Published `policy_versions` rows are never updated or deleted; new changes always create a new `version_number` and update `policies.current_version_id`.
+
+
+## Dashboard, findings, evaluations, audit, and investigations
+
+All data endpoints below require the active workspace UUID in `X-Workspace-ID`.
+
+- `GET /api/v1/dashboard/summary?days=30` — call, finding, open critical finding, and evaluation aggregates.
+- `GET /api/v1/dashboard/trends?days=30` — daily evaluation and violation counts.
+- `GET /api/v1/findings?limit=20&offset=0&severity=&status=&sort=created_at&order=desc` — paginated findings.
+- `GET /api/v1/findings/{finding_id}` — finding plus evidence spans.
+- `GET /api/v1/evaluations?limit=20&offset=0&status=&outcome=&call_id=` — paginated evaluation runs.
+- `GET /api/v1/evaluations/{run_id}` — evaluation and per-policy results.
+- `GET /api/v1/audit-events?limit=50&offset=0&action=&entity_type=&call_id=` — paginated audit trail.
+- `GET /api/v1/investigations/calls/{call_id}` — call, transcript, evaluations, and findings.
+
+## Synthetic demo data
+
+The demo seed creates a dedicated workspace (`voiceguard-demo`), one synthetic support agent, three deterministic policies, 24 calls with transcripts, evaluation jobs, and ingestion audit events. It never truncates data or deletes records. Stable workspace, policy, and external-call identifiers make repeat runs idempotent. All seeded records are explicitly marked synthetic.
+
+Run from `services/api` after configuring `DATABASE_URL` and applying migrations:
+
+```powershell
+uv run alembic upgrade head
+uv run python -m scripts.seed_demo
+uv run python -m app.worker --mode drain
+uv run python -m scripts.verify_demo
+```
+
+The verification script checks database-backed counts and asserts that all seeded calls have completed jobs and evaluation runs, with generated findings, evidence, and audit records. It also prints the independently calculated violation rate used to reconcile dashboard aggregates. Use only a dedicated development/demo database; never point the seed script at production.
