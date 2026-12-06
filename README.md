@@ -127,6 +127,10 @@ npm run dev
 
 See [frontend setup and route documentation](apps/web/README.md).
 
+## Deployment
+
+The Render Blueprint and Vercel project setup are documented in [docs/deployment.md](docs/deployment.md). Review the Render compute and database plans before applying the Blueprint; the API, persistent PostgreSQL database, and background worker use paid resources.
+
 ## Verification
 
 Run backend tests from `services/api`:
