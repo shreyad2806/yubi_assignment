@@ -140,7 +140,9 @@ def test_missing_required_phrase_is_violation_without_false_evidence() -> None:
     finding = result.policy_results[0].findings[0]
     assert result.overall_outcome == EvaluationOverallOutcome.VIOLATION.value
     assert finding.rationale == "Required literal phrase was not found."
-    assert finding.evidence == ()
+    assert len(finding.evidence) == 1
+    assert finding.evidence[0].quoted_text == "How can I help?"
+    assert finding.details["evidence_context_only"] is True
 
 
 def test_incomplete_transcript_cannot_turn_absence_into_a_pass_or_violation() -> None:
