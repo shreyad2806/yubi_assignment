@@ -85,6 +85,7 @@ export type ApiEvaluation = {
   error_count: number;
   duration_ms: number;
   created_at: string;
+  call_started_at: string;
   completed_at: string | null;
 };
 
