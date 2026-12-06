@@ -106,9 +106,16 @@ class Settings(BaseSettings):
         normalized = value.strip()
         if not normalized:
             raise ValueError("DATABASE_URL cannot be empty when set.")
+        # Render Postgres exposes a standard PostgreSQL connection string.
+        # Normalize its scheme for SQLAlchemy's asyncpg driver while keeping
+        # the driver choice explicit inside the application.
+        if normalized.startswith("postgres://"):
+            normalized = "postgresql+asyncpg://" + normalized.removeprefix("postgres://")
+        elif normalized.startswith("postgresql://"):
+            normalized = "postgresql+asyncpg://" + normalized.removeprefix("postgresql://")
         if not normalized.startswith("postgresql+asyncpg://"):
             raise ValueError(
-                "DATABASE_URL must use the 'postgresql+asyncpg://' scheme for async PostgreSQL."
+                "DATABASE_URL must use a PostgreSQL URL supported by asyncpg."
             )
         return normalized
 
