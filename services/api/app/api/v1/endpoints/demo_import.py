@@ -16,6 +16,7 @@ from app.core.workspace import WorkspaceContext, extract_request_metadata, get_w
 from app.db.session import get_db_session
 from app.models.call import Call
 from app.models.evaluation import EvaluationRun
+from app.models.job import EvaluationJob
 from app.repositories.agent import AgentRepository
 from app.schemas.call import CallIngestRequest
 from app.schemas.transcript import TranscriptIngestRequest, TranscriptSegmentCreate
@@ -140,17 +141,45 @@ async def import_progress(
         EvaluationRun.workspace_id == ctx.workspace_id,
         EvaluationRun.call_id.in_(call_ids),
     ).order_by(EvaluationRun.created_at.desc()))).scalars().all()
-    latest: dict[UUID, EvaluationRun] = {}
+    latest_runs: dict[UUID, EvaluationRun] = {}
     for run in runs:
-        latest.setdefault(run.call_id, run)
+        latest_runs.setdefault(run.call_id, run)
+
+    jobs = (await session.execute(select(EvaluationJob).where(
+        EvaluationJob.workspace_id == ctx.workspace_id,
+        EvaluationJob.call_id.in_(call_ids),
+    ).order_by(EvaluationJob.created_at.desc()))).scalars().all()
+    latest_jobs: dict[UUID, EvaluationJob] = {}
+    for job in jobs:
+        latest_jobs.setdefault(job.call_id, job)
+
     items = []
     for call in calls:
-        run = latest.get(call.id)
+        run = latest_runs.get(call.id)
+        job = latest_jobs.get(call.id)
+        job_status = job.status if job else "pending"
+        # The run is created only after a worker has finished evaluating. Read
+        # the durable queue row as the source of truth while it is pending or
+        # processing, rather than incorrectly reporting every missing run as queued.
+        if run is not None:
+            evaluation_status = run.status
+        elif job_status == "processing":
+            evaluation_status = "running"
+        elif job_status == "failed":
+            evaluation_status = "failed"
+        elif job_status == "cancelled":
+            evaluation_status = "failed"
+        else:
+            evaluation_status = "queued"
         items.append({
-            "call_id": str(call.id), "status": call.status,
-            "evaluation_status": run.status if run else "queued",
+            "call_id": str(call.id),
+            "status": call.status,
+            "evaluation_status": evaluation_status,
             "outcome": run.overall_outcome if run else None,
             "duration_ms": run.duration_ms if run else None,
+            "attempts": job.attempts if job else 0,
+            "max_attempts": job.max_attempts if job else 0,
+            "last_error": job.last_error if job and evaluation_status == "failed" else None,
         })
     counts = {key: sum(1 for item in items if item["evaluation_status"] == key)
               for key in ("queued", "running", "completed", "partial", "failed")}

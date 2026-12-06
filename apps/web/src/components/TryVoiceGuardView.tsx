@@ -5,7 +5,7 @@ import Link from "next/link";
 import { AlertCircle, ArrowRight, CheckCircle2, Clock3, Download, FileSpreadsheet, FlaskConical, Loader2, PhoneCall, Play } from "lucide-react";
 
 type Agent = { id: string; name: string; status: string; external_agent_id?: string | null };
-type ProgressItem = { call_id: string; status: string; evaluation_status: string; outcome: string | null; duration_ms: number | null };
+type ProgressItem = { call_id: string; status: string; evaluation_status: string; outcome: string | null; duration_ms: number | null; attempts?: number; max_attempts?: number; last_error?: string | null };
 type Dataset = { file: string; title: string; description: string; count: number; level: string };
 
 const datasets: Dataset[] = [
@@ -94,6 +94,9 @@ export function TryVoiceGuardView() {
   }
 
   const completed = items.filter((item) => ["completed", "partial", "failed"].includes(item.evaluation_status)).length;
+  const queued = items.filter((item) => item.evaluation_status === "queued").length;
+  const inProgress = items.filter((item) => item.evaluation_status === "running").length;
+  const failed = items.filter((item) => item.evaluation_status === "failed").length;
   const violations = items.filter((item) => item.outcome === "violation").length;
   const review = items.filter((item) => item.outcome === "needs_review").length;
   const running = items.length > 0 && completed < items.length;
@@ -138,13 +141,13 @@ export function TryVoiceGuardView() {
     </section>
 
     {items.length > 0 && <section className="rounded-lg border border-line bg-surface p-5">
-      <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="font-semibold">Evaluation progress</h2><p className="mt-1 text-sm text-ink-2">{completed} of {items.length} calls have reached a terminal evaluation state.</p></div>{running && <span className="inline-flex items-center gap-2 text-xs text-ink-2"><Clock3 className="size-4"/>Refreshing every 2.5 seconds</span>}</div>
+      <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="font-semibold">Evaluation progress</h2><p className="mt-1 text-sm text-ink-2">{completed} of {items.length} calls have reached a terminal evaluation state.</p></div>{running && <span className="inline-flex items-center gap-2 text-xs text-ink-2"><Clock3 className="size-4"/>Live updates · every 2.5 seconds</span>}</div>
       <div className="mt-4 h-2 overflow-hidden rounded-full bg-subtle"><div className="h-full rounded-full bg-accent transition-all" style={{ width: `${(completed / items.length) * 100}%` }}/></div>
       <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Metric label="Processed" value={completed}/><Metric label="Violations" value={violations}/><Metric label="Needs review" value={review}/><Metric label="Pending" value={items.length - completed}/>
       </div>
       <div className="mt-5 max-h-80 overflow-auto rounded-md border border-line">
-        <table className="w-full text-left text-sm"><thead className="sticky top-0 bg-subtle text-xs text-ink-2"><tr><th className="p-3">Call ID</th><th className="p-3">Evaluation</th><th className="p-3">Outcome</th><th className="p-3">Duration</th></tr></thead><tbody>{items.map((item) => <tr key={item.call_id} className="border-t border-line"><td className="p-3 font-mono text-xs"><Link className="text-accent-strong hover:underline" href={`/calls/${item.call_id}`}>{item.call_id.slice(0, 12)}…</Link></td><td className="p-3">{item.evaluation_status}</td><td className="p-3">{item.outcome || "—"}</td><td className="p-3">{item.duration_ms == null ? "—" : `${item.duration_ms} ms`}</td></tr>)}</tbody></table>
+        <table className="w-full text-left text-sm"><thead className="sticky top-0 bg-subtle text-xs text-ink-2"><tr><th className="p-3">Call ID</th><th className="p-3">Worker status</th><th className="p-3">Outcome</th><th className="p-3">Duration</th></tr></thead><tbody>{items.map((item) => <tr key={item.call_id} className="border-t border-line"><td className="p-3 font-mono text-xs"><Link className="text-accent-strong hover:underline" href={`/calls/${item.call_id}`}>{item.call_id.slice(0, 12)}…</Link></td><td className="p-3"><span className={item.evaluation_status === "failed" ? "font-medium text-crit" : item.evaluation_status === "running" ? "font-medium text-accent-strong" : item.evaluation_status === "queued" ? "text-warn" : "text-ok"}>{item.evaluation_status === "running" ? "Evaluating" : item.evaluation_status === "queued" ? "Waiting for worker" : item.evaluation_status}</span>{item.evaluation_status === "failed" && <p className="mt-1 max-w-xs whitespace-normal text-xs text-crit">{item.last_error || "No failure detail recorded."} {item.attempts != null ? `(${item.attempts}/${item.max_attempts} attempts)` : ""}</p>}</td><td className="p-3">{item.outcome || (item.evaluation_status === "failed" ? "evaluation_error" : "—")}</td><td className="p-3">{item.duration_ms == null ? (item.evaluation_status === "running" ? "In progress" : "—") : `${item.duration_ms} ms`}</td></tr>)}</tbody></table>
       </div>
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-canvas p-3"><div><p className="text-sm font-semibold">Continue your review</p><p className="mt-0.5 text-xs text-ink-3">Open persisted evaluation runs or inspect the imported conversations and their transcripts.</p></div><div className="flex flex-wrap gap-2"><Link href="/evaluations" className="inline-flex h-9 items-center gap-2 rounded-md border border-line-strong bg-surface px-3 text-sm font-medium hover:bg-subtle"><FlaskConical className="size-4"/>Evaluations</Link><Link href="/calls" className="inline-flex h-9 items-center gap-2 rounded-md bg-accent px-3 text-sm font-semibold text-white hover:bg-accent-strong"><PhoneCall className="size-4"/>Calls<ArrowRight className="size-4"/></Link></div></div>
     </section>}
