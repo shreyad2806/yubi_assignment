@@ -80,7 +80,7 @@ export function TryVoiceGuardView() {
     setBusy(true); setError(""); setMessage(""); setItems([]);
     try {
       const csv = await file.text();
-      const result = await api<{ accepted: number; calls: { call_id: string }[]; message: string }>(
+      const result = await api<{ accepted: number; created_count: number; replayed_count: number; calls: { call_id: string; replayed?: boolean }[]; message: string }>(
         `/demo-imports?agent_id=${encodeURIComponent(agentId)}`,
         { method: "POST", headers: { "Content-Type": "text/csv; charset=utf-8" }, body: csv },
       );
