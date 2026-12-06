@@ -1601,7 +1601,22 @@ async def test_evaluator_csv_import_validation_and_workspace_isolation(
         content=header + valid_row,
     )
     assert imported.status_code == 200
+    assert imported.json()["created_count"] == 1
+    assert imported.json()["replayed_count"] == 0
     call_id = imported.json()["calls"][0]["call_id"]
+
+    # Re-uploading the exact same CSV must replay the existing call, not add a
+    # second call or enqueue another evaluation.
+    repeated = await client.post(
+        f"/api/v1/demo-imports?agent_id={agent_id}",
+        headers={**_headers(ws_a), "Content-Type": "text/csv"},
+        content=header + valid_row,
+    )
+    assert repeated.status_code == 200
+    assert repeated.json()["created_count"] == 0
+    assert repeated.json()["replayed_count"] == 1
+    assert repeated.json()["calls"][0]["call_id"] == call_id
+    assert repeated.json()["calls"][0]["replayed"] is True
 
     visible_in_owner = await client.get(
         f"/api/v1/calls/{call_id}", headers=_headers(ws_a)
