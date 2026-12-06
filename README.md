@@ -8,7 +8,7 @@ VoiceGuard is designed as an auditable evaluation platform for voice-agent conve
 
 ## Repository status
 
-This repository starts with the project architecture, interface contracts, and frontend workspace. Backend services and evaluation pipelines will be implemented in subsequent increments.
+The repository includes a workspace-scoped FastAPI backend, PostgreSQL-backed ingestion and evaluation queue, deterministic invariant engine, and a Next.js operations console. The evaluator quickstart demonstrates the end-to-end synthetic CSV workflow.
 
 ## Planned architecture
 
@@ -59,13 +59,13 @@ CSV import limits: 5 MiB and 100 calls per upload. Required columns and semantic
 
 The web console is a Next.js App Router application. See [docs/product/frontend-design.md](docs/product/frontend-design.md) for the implementation brief and screen-level requirements.
 
-## Backend (planned)
+## Backend
 
-Python 3.12 + FastAPI, Pydantic models, PostgreSQL for durable records, and Redis only where it provides a clear queue/cache use case. Provider-specific LLM integrations must sit behind an adapter and must never be the sole enforcement mechanism for hard safety invariants.
+Python 3.12 + FastAPI, Pydantic v2, SQLAlchemy async, PostgreSQL, and a durable queue claimed with `FOR UPDATE SKIP LOCKED`. No Redis or external queue is required. Provider-specific semantic integrations must sit behind an adapter and must never be the sole enforcement mechanism for hard safety invariants.
 
 ## Local development
 
-Frontend: see [apps/web/README.md](apps/web/README.md) (`cd apps/web && npm install && npm run dev`). Backend run instructions will be added when the API is implemented.
+Start PostgreSQL, API, and the continuous evaluation worker with `docker compose up --build` after applying migrations. For local API development, run Uvicorn and `uv run python -m app.worker --mode continuous --poll-interval 1` in separate terminals from `services/api`. Frontend: see [apps/web/README.md](apps/web/README.md) (`cd apps/web && npm ci && npm run dev`).
 
 ## Engineering principles
 
