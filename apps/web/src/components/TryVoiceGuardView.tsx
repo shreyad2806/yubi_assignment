@@ -94,7 +94,9 @@ export function TryVoiceGuardView() {
   }
 
   const completed = items.filter((item) => ["completed", "partial", "failed"].includes(item.evaluation_status)).length;
-  const queued = items.filter((item) => item.evaluation_status === "queued").length;\n  const inProgress = items.filter((item) => item.evaluation_status === "running").length;\n  const failed = items.filter((item) => item.evaluation_status === "failed").length;
+  const queued = items.filter((item) => item.evaluation_status === "queued").length;
+  const inProgress = items.filter((item) => item.evaluation_status === "running").length;
+  const failed = items.filter((item) => item.evaluation_status === "failed").length;
   const violations = items.filter((item) => item.outcome === "violation").length;
   const review = items.filter((item) => item.outcome === "needs_review").length;
   const running = items.length > 0 && completed < items.length;
