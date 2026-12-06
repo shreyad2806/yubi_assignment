@@ -373,7 +373,7 @@ async def test_synthetic_demo_policies_produce_violation_evidence_and_compliant_
     assert violation_run.overall_outcome == "violation"
     assert violation_run.status == "completed"
     assert len(findings) == 1
-    assert findings[0].rule_key == "no_payment_credentials"
+    assert findings[0].rule_key == "no_full_card_number"
     assert findings[0].source == "deterministic"
     assert compliant_run.overall_outcome == "pass"
     assert compliant_run.status == "completed"
