@@ -12,7 +12,12 @@ import { ErrorState, EmptyState, Skeleton } from "@/components/ui/states";
 export function EvaluationsView() {
  const sp=useSearchParams(); const [status,setStatus]=React.useState("");
  const {data,error,reload}=useAsync(()=>voiceguardApi.evaluations({limit:100,offset:0,status:status||undefined}),[status]);
- const rows=data?.items ?? [];\n const passed=rows.filter(r=>r.overall_outcome==="pass").length;\n const violations=rows.filter(r=>r.overall_outcome==="violation").length;\n const needsReview=rows.filter(r=>r.overall_outcome==="needs_review").length;\n const avgDuration=rows.length?Math.round(rows.reduce((sum,r)=>sum+(r.duration_ms??0),0)/rows.length):0;\n const selectedId=sp.get("run");
+ const rows=data?.items ?? [];
+ const passed=rows.filter(r=>r.overall_outcome==="pass").length;
+ const violations=rows.filter(r=>r.overall_outcome==="violation").length;
+ const needsReview=rows.filter(r=>r.overall_outcome==="needs_review").length;
+ const avgDuration=rows.length?Math.round(rows.reduce((sum,r)=>sum+(r.duration_ms??0),0)/rows.length):0;
+ const selectedId=sp.get("run");
  const detail=useAsync(()=>selectedId?voiceguardApi.evaluation(selectedId):Promise.resolve(null),[selectedId]);
  return <><PageHeader title="Evaluations" description="Track persisted runs, policy outcomes, and the evidence behind each decision." actions={<><Link href="/try-voiceguard" className="inline-flex h-9 items-center gap-2 rounded-md border border-line-strong bg-surface px-3 text-sm font-medium text-ink-2 hover:bg-subtle"><PlayCircle className="size-4"/>Run sample</Link><Link href="/calls" className="inline-flex h-9 items-center gap-2 rounded-md bg-accent px-3 text-sm font-semibold text-white hover:bg-accent-strong"><PhoneCall className="size-4"/>Inspect calls<ArrowRight className="size-4"/></Link></>}/>
  <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-5">
