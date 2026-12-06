@@ -1,7 +1,16 @@
 "use client";
 
 import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import type { DayBucket } from "@/lib/metrics";
+type DayBucket = {
+  label: string;
+  passed: number;
+  needs_review: number;
+  violation: number;
+  error: number;
+  p50: number;
+  p95: number;
+  p99: number;
+};
 import { formatMs } from "@/lib/utils";
 
 export const COLORS = {

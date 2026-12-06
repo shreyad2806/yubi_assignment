@@ -1,41 +1,49 @@
 # VoiceGuard Web Console
 
-Next.js (App Router, TypeScript strict) operations console for VoiceGuard. The dashboard, calls, evaluations, policies, audit, and settings screens use workspace-scoped FastAPI endpoints. The Try VoiceGuard page imports synthetic CSV datasets and displays persisted asynchronous evaluation progress.
+Next.js App Router, TypeScript, and Tailwind operations console. Every application route reads workspace-scoped data from the FastAPI service. The only remaining mock records are isolated test fixtures under `src/lib/mock-data`; application API exports contain no mock-backed fallback functions.
 
-## Run
+## Run locally
+
+1. Start PostgreSQL and apply the backend migrations.
+2. Start the FastAPI API and the evaluation worker (see the repository root README).
+3. Copy `.env.example` to `.env.local` and configure `NEXT_PUBLIC_API_BASE_URL` and `NEXT_PUBLIC_WORKSPACE_ID` for an active workspace.
+4. Run:
 
 ```bash
 cd apps/web
-npm install
-npm run dev        # http://localhost:3000
-npm run lint && npm run typecheck && npm test && npm run build
+npm ci
+npm run dev
 ```
 
-## Screens
+Verification:
 
-| `/try-voiceguard` | Evaluator quickstart: download synthetic CSVs, select a workspace agent, import calls, and monitor persisted evaluation outcomes |
+```bash
+npm run typecheck
+npm test
+npm run lint
+npm run build
+```
 
-| Route | Screen |
+## Routes
+
+| Route | Functionality |
 |---|---|
-| `/` | Overview: KPIs, volume, findings by category, latency, recent high-severity findings |
-| `/calls` | Calls Explorer: filters, sort, pagination, CSV export; state kept in the URL |
-| `/calls/[callId]` | Call Detail: transcript ⇄ finding evidence highlighting, metadata tab |
-| `/evaluations` | Runs table, stage-timeline drawer (`?run=`), illustrative quality metrics |
-| `/policies` | Policy table, detail drawer, Zod-validated create/edit (local only) |
-| `/audit` | Audit log with filters and event detail drawer (`?event=`) |
-| `/settings` | Workspace, provider status, retention, roles, API status (read-only) |
+| `/` | Workspace KPIs, evaluation trends, and critical open findings |
+| `/calls` | Workspace-scoped call search and status filtering |
+| `/calls/[callId]` | Persisted transcript, findings, and evaluation history |
+| `/evaluations` | Evaluation run list, status filter, and run detail |
+| `/policies` | Policy list/search, deterministic policy creation, activation, and archival |
+| `/audit` | Workspace audit events with entity-type filter |
+| `/settings` | Runtime configuration and API health check |
+| `/try-voiceguard` | Download synthetic CSVs, select an active workspace agent, import calls, and monitor persisted evaluation progress |
 
-## Structure
+## Data and runtime behavior
 
-- `src/lib/types` domain types (mirror `docs/architecture/domain-model.md`)
-- `src/lib/mock-data` contains legacy fixtures used only by components not yet migrated
-- `src/lib/api` contains the typed workspace-scoped HTTP client
-- `src/components` reusable UI (`DataTable`, `Modal`, `Tabs`, badges, charts, `TranscriptViewer`, `FindingCard`, `EvaluationStageTimeline`, `PolicyForm`)
-
-## Honesty rules enforced in the UI
-
-- Banners label all data as demo; quality metrics are labelled illustrative.
-- Policy edits, "mark reviewed", retries and run requests are in-memory only and say "not persisted".
-- Deterministic findings never show a confidence; semantic confidence is labelled uncalibrated.
-- `evaluation_error` is never counted or displayed as a pass.
-- Previous-period comparisons appear only where the 14-day dataset supports them.
+- API requests require `NEXT_PUBLIC_API_BASE_URL` and `NEXT_PUBLIC_WORKSPACE_ID`; the client sends `X-Workspace-ID` on workspace-scoped requests.
+- API failures are shown as errors; the application does not substitute mock responses.
+- Empty workspaces render empty states rather than fabricated records.
+- Synthetic CSV datasets are explicit evaluator fixtures, not dashboard data.
+- Test-only fixtures remain under `src/lib/mock-data` for deterministic unit tests. They are not imported by application routes or the production API client.
+- The settings page exposes only capabilities supported by the API; unsupported account/provider management is identified as unavailable.
+- Policy versions are immutable. The UI creates a new deterministic policy and supports activation/archival; it does not offer semantic provider configuration or in-place version editing.
+- Evaluation progress and outcomes come from persisted API records; the worker must be running for queued calls to be processed.
