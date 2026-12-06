@@ -9,6 +9,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+from sqlalchemy.engine import make_url
 
 VALID_ENVIRONMENTS = frozenset({"development", "staging", "production", "test"})
 VALID_LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
@@ -119,7 +120,15 @@ class Settings(BaseSettings):
             raise ValueError(
                 "DATABASE_URL must use a PostgreSQL URL supported by asyncpg."
             )
-        return normalized
+        # Hosted Postgres providers commonly publish libpq parameters.
+        # asyncpg uses ssl rather than sslmode and does not accept
+        # channel_binding as a connection argument.
+        parsed = make_url(normalized)
+        query = dict(parsed.query)
+        if "sslmode" in query:
+            query["ssl"] = query.pop("sslmode")
+        query.pop("channel_binding", None)
+        return parsed.set(query=query).render_as_string(hide_password=False)
 
     @field_validator("LOG_LEVEL", mode="before")
     @classmethod
