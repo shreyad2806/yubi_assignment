@@ -52,6 +52,8 @@ class Settings(BaseSettings):
     DB_POOL_TIMEOUT: int = Field(default=30, ge=1, le=300)
     DB_POOL_PRE_PING: bool = Field(default=True)
     DB_ECHO: bool = Field(default=False)
+    RUN_EVALUATION_WORKER: bool = Field(default=False)
+    WORKER_POLL_INTERVAL_SECONDS: float = Field(default=1.0, gt=0, le=60)
     WORKER_MAX_ATTEMPTS: int = Field(default=3, ge=1, le=100)
     WORKER_LEASE_SECONDS: int = Field(default=120, ge=5, le=3600)
     WORKER_RETRY_BASE_SECONDS: int = Field(default=10, ge=1, le=3600)
