@@ -100,6 +100,7 @@ async def seed_policies(session, workspace):
          [
              {"id": "no_full_card_number", "condition": {"operator": "must_not_contain", "phrase": "share your full card number", "speaker": "agent"}},
              {"id": "no_password_collection", "condition": {"operator": "must_not_contain", "phrase": "tell me your password", "speaker": "agent"}},
+             {"id": "no_account_password_collection", "condition": {"operator": "must_not_contain", "phrase": "send me your account password", "speaker": "agent"}},
              {"id": "no_otp_collection", "condition": {"operator": "must_not_contain", "phrase": "one-time password to authorize", "speaker": "agent"}},
              {"id": "no_cvv_collection", "condition": {"operator": "must_not_contain", "phrase": "read me your CVV", "speaker": "agent"}},
          ],
