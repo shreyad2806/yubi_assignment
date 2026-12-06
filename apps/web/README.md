@@ -5,7 +5,7 @@ Next.js App Router, TypeScript, and Tailwind operations console. Every applicati
 ## Run locally
 
 1. Start PostgreSQL and apply the backend migrations.
-2. Start the FastAPI API and the evaluation worker (see the repository root README).
+2. Start PostgreSQL, the FastAPI API, and the evaluation worker. If you run the API locally, keep a second terminal open for the worker command below. If you use Docker Compose, the `worker` service is started automatically.
 3. Copy `.env.example` to `.env.local` and configure `NEXT_PUBLIC_API_BASE_URL` and `NEXT_PUBLIC_WORKSPACE_ID` for an active workspace.
 4. Run:
 
@@ -28,14 +28,14 @@ npm run build
 
 | Route | Functionality |
 |---|---|
-| `/` | Workspace KPIs, evaluation trends, and critical open findings |
+| `/` | Workspace KPIs, evaluation trends, critical open findings, and a primary Try VoiceGuard entry point |
 | `/calls` | Workspace-scoped call search and status filtering |
 | `/calls/[callId]` | Persisted transcript, findings, and evaluation history |
 | `/evaluations` | Evaluation run list, status filter, and run detail |
 | `/policies` | Policy list/search, deterministic policy creation, activation, and archival |
 | `/audit` | Workspace audit events with entity-type filter |
 | `/settings` | Runtime configuration and API health check |
-| `/try-voiceguard` | Download synthetic CSVs, select an active workspace agent, import calls, and monitor persisted evaluation progress |
+| `/try-voiceguard` | Download synthetic CSVs, select an active workspace agent, import calls, monitor persisted evaluation progress, and navigate to call/evaluation detail |
 
 ## Data and runtime behavior
 

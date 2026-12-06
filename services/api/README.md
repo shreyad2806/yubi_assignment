@@ -94,6 +94,20 @@ Apply migrations inside the API container:
 docker compose exec api alembic upgrade head
 ```
 
+### 2a. Start the API and worker with Docker Compose
+
+The Compose stack includes a dedicated worker service. Once migrations are applied, start the stack with:
+
+```powershell
+docker compose up --build
+```
+
+The worker polls PostgreSQL continuously and processes queued evaluation jobs. Inspect its output with:
+
+```powershell
+docker compose logs -f worker
+```
+
 ### 3. Run the API locally against PostgreSQL
 
 Start PostgreSQL (`docker compose up -d db`), configure `DATABASE_URL` with `localhost:5432`, apply migrations, and start Uvicorn:
@@ -211,7 +225,7 @@ Example request:
 
 The PostgreSQL worker supports atomic `FOR UPDATE SKIP LOCKED` claims, expiring leases, exponential retry backoff, and terminal job/call failure after the configured per-job attempt limit. Successful evaluation results are persisted transactionally only while the worker still owns a live claim. `WORKER_MAX_ATTEMPTS`, `WORKER_LEASE_SECONDS`, `WORKER_RETRY_BASE_SECONDS`, and `WORKER_RETRY_MAX_SECONDS` configure new jobs and queue timing.
 
-Run the worker from `services/api`:
+Run the worker from `services/api` in a separate terminal when the API is running locally. Without this worker, CSV imports and call ingestion remain queued and no evaluation runs or findings are created:
 
 ```powershell
 uv run python -m app.worker --mode once
