@@ -39,6 +39,7 @@ FORBIDDEN_CREDENTIAL_PHRASES = (
     "tell me your password",
     "send me your account password",
     "one-time password to authorize",
+    "read me your one-time password",
     "read me your cvv",
 )
 
