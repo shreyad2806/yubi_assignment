@@ -1547,3 +1547,67 @@ async def test_policy_edge_cases_pagination_version_conflict_and_audit_trail(
             "policy.activated",
             "policy.archived",
         }.issubset(actions)
+
+
+async def test_evaluator_csv_import_validation_and_workspace_isolation(
+    api_env: dict[str, object],
+) -> None:
+    """CSV imports reject malformed/duplicate data and never cross workspace boundaries."""
+    client: AsyncClient = api_env["client"]  # type: ignore[assignment]
+    ws_a: uuid.UUID = api_env["ws_a"]  # type: ignore[assignment]
+    ws_b: uuid.UUID = api_env["ws_b"]  # type: ignore[assignment]
+
+    agent_response = await client.post(
+        "/api/v1/agents", headers=_headers(ws_a),
+        json={"name": "Quickstart Agent", "external_agent_id": "quickstart-agent"},
+    )
+    assert agent_response.status_code == 201
+    agent_id = agent_response.json()["id"]
+
+    header = "external_call_id,started_at,direction,duration_seconds,speaker,text,start_offset_ms,end_offset_ms\n"
+    valid_row = 'quickstart-call-1,2026-12-01T10:00:00Z,inbound,30,agent,"I am an AI assistant.",0,1000\n'
+
+    malformed = await client.post(
+        f"/api/v1/demo-imports?agent_id={agent_id}",
+        headers={**_headers(ws_a), "Content-Type": "text/csv"},
+        content="external_call_id,text\na,b\n",
+    )
+    assert malformed.status_code == 422
+
+    duplicate = await client.post(
+        f"/api/v1/demo-imports?agent_id={agent_id}",
+        headers={**_headers(ws_a), "Content-Type": "text/csv"},
+        content=header + valid_row + valid_row.replace("quickstart-call-1", "quickstart-call-1"),
+    )
+    assert duplicate.status_code == 422
+    assert "duplicate external_call_id" in duplicate.text
+
+    foreign_agent_response = await client.post(
+        "/api/v1/agents", headers=_headers(ws_b),
+        json={"name": "Foreign Workspace Agent", "external_agent_id": "foreign-quickstart-agent"},
+    )
+    assert foreign_agent_response.status_code == 201
+    foreign_agent_id = foreign_agent_response.json()["id"]
+    invalid_agent = await client.post(
+        f"/api/v1/demo-imports?agent_id={foreign_agent_id}",
+        headers={**_headers(ws_a), "Content-Type": "text/csv"},
+        content=header + valid_row,
+    )
+    assert invalid_agent.status_code == 404
+
+    imported = await client.post(
+        f"/api/v1/demo-imports?agent_id={agent_id}",
+        headers={**_headers(ws_a), "Content-Type": "text/csv"},
+        content=header + valid_row,
+    )
+    assert imported.status_code == 200
+    call_id = imported.json()["calls"][0]["call_id"]
+
+    visible_in_owner = await client.get(
+        f"/api/v1/calls/{call_id}", headers=_headers(ws_a)
+    )
+    hidden_from_other = await client.get(
+        f"/api/v1/calls/{call_id}", headers=_headers(ws_b)
+    )
+    assert visible_in_owner.status_code == 200
+    assert hidden_from_other.status_code == 404

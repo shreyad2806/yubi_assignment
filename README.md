@@ -49,6 +49,12 @@ voiceguard/
 └── README.md
 ```
 
+## Evaluator quickstart
+
+The web console includes a **Try VoiceGuard** workflow for importing reproducible synthetic call datasets. Download one of the CSV files in [data/samples](data/samples/README.md), choose an active agent in the current workspace, and submit it from the quickstart page. Imports are validated before writes, scoped to the selected workspace, and queued for asynchronous evaluation. The UI polls persisted call/evaluation states; it does not invent verdicts.
+
+CSV import limits: 5 MiB and 100 calls per upload. Required columns and semantics are documented in [data/samples/README.md](data/samples/README.md). The sample data is synthetic and is not a production benchmark.
+
 ## Frontend
 
 The web console is a Next.js App Router application. See [docs/product/frontend-design.md](docs/product/frontend-design.md) for the implementation brief and screen-level requirements.
@@ -72,9 +78,9 @@ Frontend: see [apps/web/README.md](apps/web/README.md) (`cd apps/web && npm inst
 
 ## Status
 
-- [x] Repository initialized
-- [x] Architecture and frontend brief
-- [x] Frontend implementation (demo data, no backend)
-- [ ] Backend API and domain models
-- [ ] Evaluation engine and invariant suite
-- [ ] Benchmarks and submission report
+- [x] Workspace-scoped backend API and domain model
+- [x] Deterministic evaluation engine and PostgreSQL worker queue
+- [x] Dashboard, calls, evaluations, policies, audit, and settings screens backed by API data
+- [x] Synthetic demo seed and verification scripts
+- [x] Evaluator quickstart with downloadable CSV datasets, validation, ingestion, and persisted evaluation progress
+- [ ] Run and record the final performance benchmark on the submission environment
