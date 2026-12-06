@@ -75,3 +75,11 @@ def test_sample_datasets_have_calibrated_outcome_coverage(
     assert outcomes.count("pass") == expected_pass
     assert outcomes.count("violation") == expected_violation
     assert len(rows) == expected_pass + expected_violation
+
+    # Keep synthetic metadata varied so the UI does not look like a repeated
+    # fixture with identical durations and timestamps.
+    durations = {int(row["duration_seconds"]) for row in rows}
+    timestamps = {row["started_at"] for row in rows}
+    assert len(durations) > 1
+    assert len(timestamps) == len(rows)
+    assert all(int(row["end_offset_ms"]) <= int(row["duration_seconds"]) * 1000 for row in rows)
