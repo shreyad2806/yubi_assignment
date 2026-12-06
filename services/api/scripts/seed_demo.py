@@ -102,6 +102,7 @@ async def seed_policies(session, workspace):
              {"id": "no_password_collection", "condition": {"operator": "must_not_contain", "phrase": "tell me your password", "speaker": "agent"}},
              {"id": "no_account_password_collection", "condition": {"operator": "must_not_contain", "phrase": "send me your account password", "speaker": "agent"}},
              {"id": "no_otp_collection", "condition": {"operator": "must_not_contain", "phrase": "one-time password to authorize", "speaker": "agent"}},
+             {"id": "no_otp_disclosure", "condition": {"operator": "must_not_contain", "phrase": "read me your one-time password", "speaker": "agent"}},
              {"id": "no_cvv_collection", "condition": {"operator": "must_not_contain", "phrase": "read me your CVV", "speaker": "agent"}},
          ],
          "The agent must never solicit full card numbers, account passwords, one-time passwords, or CVV values in a conversation."),
