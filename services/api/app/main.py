@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import socket
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -15,7 +17,8 @@ from app.api.v1.router import api_router
 from app.core.config import Settings, get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging, get_logger
-from app.db.session import close_db, get_engine, init_db
+from app.db.session import close_db, get_engine, get_session_factory, init_db
+from app.worker import EvaluationWorker
 from app.schemas.common import WelcomeResponse
 from app.schemas.health import HealthResponse, ReadinessResponse
 
@@ -30,6 +33,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     logger = get_logger(__name__)
 
+    async def run_embedded_worker(worker: EvaluationWorker) -> None:
+        """Run the PostgreSQL queue worker inside a single web instance."""
+        while True:
+            try:
+                await worker.run_continuously(
+                    poll_interval=app_settings.WORKER_POLL_INTERVAL_SECONDS
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("embedded_evaluation_worker_loop_failed")
+                await asyncio.sleep(max(app_settings.WORKER_POLL_INTERVAL_SECONDS, 5.0))
+
     @asynccontextmanager
     async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
         logger.info(
@@ -40,11 +56,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         init_db(app_settings)
         app_instance.state.settings = app_settings
+        worker_task: asyncio.Task[None] | None = None
+        if app_settings.RUN_EVALUATION_WORKER:
+            sessions = get_session_factory()
+            if sessions is None:
+                raise RuntimeError(
+                    "RUN_EVALUATION_WORKER requires a configured DATABASE_URL."
+                )
+            worker = EvaluationWorker(
+                sessions,
+                worker_id=f"{socket.gethostname()}:embedded-api-worker",
+                settings=app_settings,
+            )
+            worker_task = asyncio.create_task(
+                run_embedded_worker(worker),
+                name="voiceguard-embedded-evaluation-worker",
+            )
+            logger.info(
+                "embedded_evaluation_worker_started",
+                poll_interval=app_settings.WORKER_POLL_INTERVAL_SECONDS,
+            )
         logger.info("application_started")
         try:
             yield
         finally:
             logger.info("application_shutting_down")
+            if worker_task is not None:
+                worker_task.cancel()
+                try:
+                    await worker_task
+                except asyncio.CancelledError:
+                    pass
+                logger.info("embedded_evaluation_worker_stopped")
             await close_db()
             logger.info("application_stopped")
 
