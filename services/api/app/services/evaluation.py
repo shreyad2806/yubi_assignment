@@ -650,8 +650,9 @@ def _evaluate_policy(
                         ),
                         "semantic_review_required": semantic_review_required,
                         "evidence_truncated": evidence_truncated,
+                        "evidence_context_only": evidence_context_only,
                     },
-                    evidence=evidence,
+                    evidence=finding_evidence,
                 )
             )
         elif (
