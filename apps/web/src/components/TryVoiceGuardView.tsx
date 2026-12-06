@@ -135,7 +135,7 @@ export function TryVoiceGuardView() {
       </div>
       {!loadingAgents && !agents.length && <p className="mt-3 text-sm text-crit">No active agents found in this workspace. Create an agent before importing calls.</p>}
       <p className="mt-3 text-xs text-ink-3">Limits: 5 MiB and 100 calls per upload. Synthetic data only. Duplicate external call IDs are idempotent; changed payloads conflict.</p>
-      <div className="mt-4 rounded-lg border border-warn-line bg-warn-soft p-3 text-sm text-ink-2"><p className="font-semibold text-warn">Evaluations run in a background worker</p><p className="mt-1">A successful upload means the calls were saved and queued. If they stay queued, start the worker in a second terminal from <code className="rounded bg-white/70 px-1 py-0.5">services/api</code>:</p><code className="mt-2 block overflow-x-auto rounded-md border border-warn-line bg-white/70 p-2 text-xs">uv run python -m app.worker --mode continuous --poll-interval 1</code><p className="mt-2 text-xs">If you use Docker Compose, run <code className="rounded bg-white/70 px-1">docker compose up --build</code>; the worker service will be started alongside the API.</p></div>
+      <p className="mt-3 text-xs text-ink-3">Evaluations run automatically. Results and supporting evidence appear here as processing completes.</p>
       {message && <p role="status" className="mt-4 flex items-center gap-2 text-sm text-ok"><CheckCircle2 className="size-4"/>{message}</p>}
       {error && <p role="alert" className="mt-4 flex items-center gap-2 text-sm text-crit"><AlertCircle className="size-4"/>{error}</p>}
     </section>
