@@ -24,6 +24,8 @@ def test_default_settings_without_env_file(monkeypatch: pytest.MonkeyPatch) -> N
         "LOG_LEVEL",
         "LOG_FORMAT",
         "CORS_ORIGINS",
+        "RUN_EVALUATION_WORKER",
+        "WORKER_POLL_INTERVAL_SECONDS",
     ):
         monkeypatch.delenv(key, raising=False)
 
@@ -37,6 +39,8 @@ def test_default_settings_without_env_file(monkeypatch: pytest.MonkeyPatch) -> N
     assert settings.DB_POOL_SIZE == 10
     assert settings.DB_MAX_OVERFLOW == 20
     assert settings.DB_POOL_TIMEOUT == 30
+    assert settings.RUN_EVALUATION_WORKER is False
+    assert settings.WORKER_POLL_INTERVAL_SECONDS == 1.0
     assert settings.LOG_LEVEL == "INFO"
     assert settings.effective_log_format == "console"
     assert settings.CORS_ORIGINS == ["http://localhost:3000"]
@@ -163,3 +167,31 @@ def test_worker_retry_max_must_not_be_less_than_base() -> None:
             WORKER_RETRY_BASE_SECONDS=20,
             WORKER_RETRY_MAX_SECONDS=10,
         )
+
+
+def test_neon_postgres_url_is_normalized_for_asyncpg() -> None:
+    settings = Settings(
+        _env_file=None,
+        DATABASE_URL=(
+            "postgresql://user:pass@ep-example.neon.tech/voiceguard"
+            "?sslmode=require&channel_binding=require"
+        ),
+    )
+    assert settings.DATABASE_URL == (
+        "postgresql+asyncpg://user:pass@ep-example.neon.tech/voiceguard?ssl=require"
+    )
+
+
+def test_embedded_worker_settings_can_be_enabled() -> None:
+    settings = Settings(
+        _env_file=None,
+        RUN_EVALUATION_WORKER=True,
+        WORKER_POLL_INTERVAL_SECONDS=2.5,
+    )
+    assert settings.RUN_EVALUATION_WORKER is True
+    assert settings.WORKER_POLL_INTERVAL_SECONDS == 2.5
+
+
+def test_worker_poll_interval_must_be_positive() -> None:
+    with pytest.raises(ValidationError, match="WORKER_POLL_INTERVAL_SECONDS"):
+        Settings(_env_file=None, WORKER_POLL_INTERVAL_SECONDS=0)
