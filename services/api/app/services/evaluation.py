@@ -447,8 +447,15 @@ class EvaluationService:
                             end_offset_ms=evidence.end_offset_ms,
                             quoted_text=evidence.quoted_text,
                             evidence_type=EvidenceType.SUPPORTING.value,
-                            explanation="Literal policy phrase matched in this transcript segment.",
-                            span_metadata={"matcher": "casefold_substring"},
+                            explanation=(
+                                "Context excerpt reviewed because a required phrase was absent from the complete transcript."
+                                if draft.details.get("evidence_context_only")
+                                else "Literal policy phrase matched in this transcript segment."
+                            ),
+                            span_metadata={
+                                "matcher": "transcript_context" if draft.details.get("evidence_context_only") else "casefold_substring",
+                                "context_only": bool(draft.details.get("evidence_context_only")),
+                            },
                         )
                     )
 
