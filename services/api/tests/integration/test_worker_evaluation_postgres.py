@@ -396,7 +396,7 @@ async def test_corrected_demo_policy_versions_requeue_stale_calls_idempotently(
     legacy_rules = {
         "condition": {
             "operator": "must_contain",
-            "phrase": "AI assistant",
+            "phrase": "I am an AI assistant",
             "speaker": "agent",
         }
     }
