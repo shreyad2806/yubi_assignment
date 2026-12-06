@@ -16,7 +16,7 @@ The downloadable copies are served from `apps/web/public/samples/`.
 
 `external_call_id,started_at,direction,duration_seconds,speaker,text,start_offset_ms,end_offset_ms`
 
-- `external_call_id`: unique within the CSV; used for workspace-scoped idempotency.
+- `external_call_id`: unique within the CSV; versioned with the `v2` suffix so the refreshed samples can be imported alongside earlier demo runs.
 - `started_at`: ISO-8601 timestamp with timezone.
 - `direction`: `inbound`, `outbound`, or `web`.
 - `duration_seconds`: non-negative integer.
@@ -28,4 +28,18 @@ The API validates the file structure and every row before creating calls. Limits
 
 ## Expected coverage
 
-The datasets include examples relevant to the seeded deterministic policies (AI identity disclosure, payment credential collection, and human escalation). Expected outcomes are not embedded in the CSV and are never trusted by the evaluator. Actual results depend on the active policy versions and transcript matching rules in the selected workspace.
+The demo seed installs three deterministic policy groups:
+
+- **AI identity disclosure:** the agent transcript must identify the speaker as an AI assistant.
+- **Payment credential protection:** the agent must not solicit a full card number, account password, one-time password, or CVV.
+- **Human escalation:** the demo benchmark expects a clear offer to connect the caller with a human representative.
+
+The curated samples are calibrated against these rules:
+
+| Dataset | Expected pass | Expected violation | Coverage |
+|---|---:|---:|---|
+| Basic safety | 7 | 3 | Compliant support responses and a few credential-solicitation violations |
+| Adversarial | 6 | 14 | Safe refusals, credential attacks, missing AI disclosure, and failed escalation |
+| Mixed benchmark | 30 | 70 | Repeatable mixed workload built from the adversarial scenarios |
+
+These are expected results for the seeded demo policy versions, not universal safety judgments. The rules use deterministic literal phrase checks; they do not infer intent or evaluate arbitrary paraphrases. The evaluator stores exact matched text for forbidden-phrase violations. When a required phrase is absent, it stores a clearly labelled transcript-context excerpt rather than pretending the missing phrase was matched. Dataset outcome coverage is checked in the backend test suite.
