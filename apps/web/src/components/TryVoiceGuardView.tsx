@@ -105,7 +105,7 @@ export function TryVoiceGuardView() {
     <div>
       <p className="text-sm font-medium text-accent">Evaluator quickstart · Step 2 of 4</p>
       <h1 className="mt-1 text-2xl font-semibold tracking-tight">Try VoiceGuard</h1>
-      <p className="mt-2 max-w-3xl text-sm text-ink-2">Upload a sample conversation dataset and follow it through ingestion, deterministic policy evaluation, and evidence review. Every result shown here comes from the workspace API.</p>
+      <p className="mt-2 max-w-3xl text-sm text-ink-2">Upload a sample conversation dataset and follow it through ingestion, deterministic policy evaluation, and evidence review. Results are saved to your workspace and remain available for review.</p>
       <div className="mt-4 flex flex-wrap gap-2"><Link href="/" className="inline-flex h-9 items-center rounded-md border border-line-strong bg-surface px-3 text-sm font-medium text-ink-2 hover:bg-subtle">Overview</Link><Link href="/evaluations" className="inline-flex h-9 items-center gap-2 rounded-md border border-line-strong bg-surface px-3 text-sm font-medium text-ink-2 hover:bg-subtle"><FlaskConical className="size-4"/>Evaluations</Link></div>
     </div>
 
