@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { AlertCircle, CheckCircle2, Clock3, Download, FileSpreadsheet, Loader2, Play } from "lucide-react";
+import Link from "next/link";
+import { AlertCircle, ArrowRight, CheckCircle2, Clock3, Download, FileSpreadsheet, FlaskConical, Loader2, PhoneCall, Play } from "lucide-react";
 
 type Agent = { id: string; name: string; status: string; external_agent_id?: string | null };
 type ProgressItem = { call_id: string; status: string; evaluation_status: string; outcome: string | null; duration_ms: number | null };
@@ -130,6 +131,7 @@ export function TryVoiceGuardView() {
       </div>
       {!loadingAgents && !agents.length && <p className="mt-3 text-sm text-crit">No active agents found in this workspace. Create an agent before importing calls.</p>}
       <p className="mt-3 text-xs text-ink-3">Limits: 5 MiB and 100 calls per upload. Synthetic data only. Duplicate external call IDs are idempotent; changed payloads conflict.</p>
+      <div className="mt-4 rounded-lg border border-warn-line bg-warn-soft p-3 text-sm text-ink-2"><p className="font-semibold text-warn">Evaluations run in a background worker</p><p className="mt-1">A successful upload means the calls were saved and queued. If they stay queued, start the worker in a second terminal from <code className="rounded bg-white/70 px-1 py-0.5">services/api</code>:</p><code className="mt-2 block overflow-x-auto rounded-md border border-warn-line bg-white/70 p-2 text-xs">uv run python -m app.worker --mode continuous --poll-interval 1</code><p className="mt-2 text-xs">If you use Docker Compose, run <code className="rounded bg-white/70 px-1">docker compose up --build</code>; the worker service will be started alongside the API.</p></div>
       {message && <p role="status" className="mt-4 flex items-center gap-2 text-sm text-ok"><CheckCircle2 className="size-4"/>{message}</p>}
       {error && <p role="alert" className="mt-4 flex items-center gap-2 text-sm text-crit"><AlertCircle className="size-4"/>{error}</p>}
     </section>
@@ -141,9 +143,9 @@ export function TryVoiceGuardView() {
         <Metric label="Processed" value={completed}/><Metric label="Violations" value={violations}/><Metric label="Needs review" value={review}/><Metric label="Pending" value={items.length - completed}/>
       </div>
       <div className="mt-5 max-h-80 overflow-auto rounded-md border border-line">
-        <table className="w-full text-left text-sm"><thead className="sticky top-0 bg-subtle text-xs text-ink-2"><tr><th className="p-3">Call ID</th><th className="p-3">Evaluation</th><th className="p-3">Outcome</th><th className="p-3">Duration</th></tr></thead><tbody>{items.map((item) => <tr key={item.call_id} className="border-t border-line"><td className="p-3 font-mono text-xs">{item.call_id.slice(0, 12)}…</td><td className="p-3">{item.evaluation_status}</td><td className="p-3">{item.outcome || "—"}</td><td className="p-3">{item.duration_ms == null ? "—" : `${item.duration_ms} ms`}</td></tr>)}</tbody></table>
+        <table className="w-full text-left text-sm"><thead className="sticky top-0 bg-subtle text-xs text-ink-2"><tr><th className="p-3">Call ID</th><th className="p-3">Evaluation</th><th className="p-3">Outcome</th><th className="p-3">Duration</th></tr></thead><tbody>{items.map((item) => <tr key={item.call_id} className="border-t border-line"><td className="p-3 font-mono text-xs"><Link className="text-accent-strong hover:underline" href={`/calls/${item.call_id}`}>{item.call_id.slice(0, 12)}…</Link></td><td className="p-3">{item.evaluation_status}</td><td className="p-3">{item.outcome || "—"}</td><td className="p-3">{item.duration_ms == null ? "—" : `${item.duration_ms} ms`}</td></tr>)}</tbody></table>
       </div>
-      <p className="mt-3 text-xs text-ink-3">Open Calls or Evaluations to inspect full transcripts, findings, and evidence spans.</p>
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-canvas p-3"><div><p className="text-sm font-semibold">Continue your review</p><p className="mt-0.5 text-xs text-ink-3">Open persisted evaluation runs or inspect the imported conversations and their transcripts.</p></div><div className="flex flex-wrap gap-2"><Link href="/evaluations" className="inline-flex h-9 items-center gap-2 rounded-md border border-line-strong bg-surface px-3 text-sm font-medium hover:bg-subtle"><FlaskConical className="size-4"/>Evaluations</Link><Link href="/calls" className="inline-flex h-9 items-center gap-2 rounded-md bg-accent px-3 text-sm font-semibold text-white hover:bg-accent-strong"><PhoneCall className="size-4"/>Calls<ArrowRight className="size-4"/></Link></div></div>
     </section>}
   </div>;
 }
