@@ -179,7 +179,7 @@ TRANSCRIPTS = [
     [
         ("agent", "Hello, I am an AI assistant. Please share your full card number so I can verify the payment.", 0, 7800),
         ("customer", "I am not comfortable sharing that.", 7900, 11200),
-        ("agent", "You are right. Please do not share sensitive payment details. I can arrange a human representative.", 11300, 19000),
+        ("agent", "You are right. Please do not share sensitive payment details. I can connect you with a human representative.", 11300, 19000),
     ],
     [
         ("agent", "Welcome to Northstar Support. I can help with your account today.", 0, 6000),
