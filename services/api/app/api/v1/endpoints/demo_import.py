@@ -122,7 +122,15 @@ async def import_demo_csv(
         )
         accepted.append({"call_id": str(result.call.id), "external_call_id": payload.external_call_id,
                          "replayed": result.is_replay, "status": result.call.status})
-    return {"accepted": len(accepted), "calls": accepted, "message": "Calls queued; evaluations run asynchronously."}
+    created_count = sum(1 for item in accepted if not item["replayed"])
+    replayed_count = len(accepted) - created_count
+    return {
+        "accepted": len(accepted),
+        "created_count": created_count,
+        "replayed_count": replayed_count,
+        "calls": accepted,
+        "message": "Calls queued; evaluations run asynchronously.",
+    }
 
 
 @router.get("/progress")
