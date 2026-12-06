@@ -100,9 +100,10 @@ export function TryVoiceGuardView() {
 
   return <div className="space-y-6">
     <div>
-      <p className="text-sm font-medium text-accent">Evaluator quickstart</p>
+      <p className="text-sm font-medium text-accent">Evaluator quickstart · Step 2 of 4</p>
       <h1 className="mt-1 text-2xl font-semibold tracking-tight">Try VoiceGuard</h1>
-      <p className="mt-2 max-w-3xl text-sm text-ink-2">Run synthetic voice-agent conversations through the same workspace-scoped ingestion and deterministic evaluation pipeline used by the dashboard. Results below are read from persisted API records.</p>
+      <p className="mt-2 max-w-3xl text-sm text-ink-2">Upload a sample conversation dataset and follow it through ingestion, deterministic policy evaluation, and evidence review. Every result shown here comes from the workspace API.</p>
+      <div className="mt-4 flex flex-wrap gap-2"><Link href="/" className="inline-flex h-9 items-center rounded-md border border-line-strong bg-surface px-3 text-sm font-medium text-ink-2 hover:bg-subtle">Overview</Link><Link href="/evaluations" className="inline-flex h-9 items-center gap-2 rounded-md border border-line-strong bg-surface px-3 text-sm font-medium text-ink-2 hover:bg-subtle"><FlaskConical className="size-4"/>Evaluations</Link></div>
     </div>
 
     <section className="grid gap-4 md:grid-cols-3">
