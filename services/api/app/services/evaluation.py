@@ -613,6 +613,25 @@ def _evaluate_policy(
                 if operator == "must_contain"
                 else "Forbidden literal phrase was found."
             )
+            # For a missing required phrase, there is no literal match to quote.
+            # Attach the evaluated agent transcript as explicitly labelled context
+            # so reviewers can inspect what was evaluated without misrepresenting
+            # it as a matching phrase.
+            finding_evidence = evidence
+            evidence_context_only = operator == "must_contain" and not evidence
+            if evidence_context_only:
+                finding_evidence = tuple(
+                    EvidenceMatch(
+                        transcript_segment_id=segment.segment_id,
+                        char_start=0,
+                        char_end=len(segment.text),
+                        quoted_text=segment.text,
+                        start_offset_ms=segment.start_offset_ms,
+                        end_offset_ms=segment.end_offset_ms,
+                    )
+                    for segment in transcript
+                    if segment.text and (condition.get("speaker") is None or segment.speaker == condition.get("speaker"))
+                )
             findings.append(
                 FindingDraft(
                     rule_key=rule_key,
