@@ -16,7 +16,7 @@ The downloadable copies are served from `apps/web/public/samples/`.
 
 `external_call_id,started_at,direction,duration_seconds,speaker,text,start_offset_ms,end_offset_ms`
 
-- `external_call_id`: unique within the CSV; used for workspace-scoped idempotency.
+- `external_call_id`: unique within the CSV; versioned with the `v2` suffix so the refreshed samples can be imported alongside earlier demo runs.
 - `started_at`: ISO-8601 timestamp with timezone.
 - `direction`: `inbound`, `outbound`, or `web`.
 - `duration_seconds`: non-negative integer.
