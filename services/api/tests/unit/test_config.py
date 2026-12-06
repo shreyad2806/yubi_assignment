@@ -74,6 +74,26 @@ def test_settings_from_environment_variables(monkeypatch: pytest.MonkeyPatch) ->
     ]
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (
+            "postgres://user:pass@db.internal:5432/voiceguard",
+            "postgresql+asyncpg://user:pass@db.internal:5432/voiceguard",
+        ),
+        (
+            "postgresql://user:pass@db.internal:5432/voiceguard",
+            "postgresql+asyncpg://user:pass@db.internal:5432/voiceguard",
+        ),
+    ],
+)
+def test_render_postgres_urls_are_normalized_for_asyncpg(
+    value: str, expected: str
+) -> None:
+    settings = Settings(_env_file=None, DATABASE_URL=value)
+    assert settings.DATABASE_URL == expected
+
+
 def test_cors_origins_json_array_parsing(monkeypatch: pytest.MonkeyPatch) -> None:
     """CORS_ORIGINS should accept JSON-encoded lists as well as comma-separated strings."""
     monkeypatch.setenv(
@@ -114,7 +134,6 @@ def test_env_file_loading(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
         ("LOG_LEVEL", "VERBOSE"),
         ("LOG_FORMAT", "xml"),
         ("API_V1_PREFIX", "api/v1"),
-        ("DATABASE_URL", "postgresql://user:pass@localhost:5432/db"),
         ("DATABASE_URL", "postgresql+psycopg://user:pass@localhost:5432/db"),
         ("DATABASE_URL", "   "),
         ("DB_POOL_SIZE", 0),
