@@ -1,0 +1,63 @@
+# Render Blueprint for the VoiceGuard API, durable evaluation worker, and PostgreSQL.
+# Apply this Blueprint from the Render Dashboard after reviewing the paid service plans.
+services:
+  - type: web
+    name: voiceguard-api
+    runtime: docker
+    plan: 0.5c-512mb
+    region: singapore
+    rootDir: services/api
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    dockerCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeployTrigger: checksPass
+    preDeployCommand: alembic upgrade head
+    initialDeployHook: python -m scripts.seed_demo
+    envVars:
+      - key: APP_NAME
+        value: VoiceGuard API
+      - key: APP_ENV
+        value: production
+      - key: DEBUG
+        value: "false"
+      - key: LOG_LEVEL
+        value: INFO
+      - key: DATABASE_URL
+        fromDatabase:
+          name: voiceguard-postgres
+          property: connectionString
+      - key: CORS_ORIGINS
+        sync: false
+
+  - type: worker
+    name: voiceguard-worker
+    runtime: docker
+    plan: 0.5c-512mb
+    region: singapore
+    rootDir: services/api
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    dockerCommand: python -m app.worker --mode continuous --poll-interval 1
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: APP_NAME
+        value: VoiceGuard Evaluation Worker
+      - key: APP_ENV
+        value: production
+      - key: DEBUG
+        value: "false"
+      - key: LOG_LEVEL
+        value: INFO
+      - key: DATABASE_URL
+        fromDatabase:
+          name: voiceguard-postgres
+          property: connectionString
+
+databases:
+  - name: voiceguard-postgres
+    databaseName: voiceguard
+    user: voiceguard
+    plan: 0.1c-256mb
+    region: singapore
+    postgresMajorVersion: "16"
