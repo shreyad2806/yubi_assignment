@@ -7,7 +7,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.workspace import WorkspaceContext, get_workspace_context
@@ -178,8 +178,20 @@ async def list_evaluations(
     if call_id:
         stmt = stmt.where(EvaluationRun.call_id == call_id)
     total = await session.scalar(select(func.count()).select_from(stmt.subquery()))
-    rows = (await session.execute(stmt.order_by(EvaluationRun.created_at.desc(), EvaluationRun.id)
-                                  .offset(offset).limit(limit))).scalars().all()
+    rows = (await session.execute(
+        select(EvaluationRun, Call.started_at)
+        .join(
+            Call,
+            and_(
+                Call.workspace_id == EvaluationRun.workspace_id,
+                Call.id == EvaluationRun.call_id,
+            ),
+        )
+        .where(*stmt.whereclause.clauses)
+        .order_by(EvaluationRun.created_at.desc(), EvaluationRun.id)
+        .offset(offset)
+        .limit(limit)
+    )).all()
     items = [{
         "id": str(r.id), "call_id": str(r.call_id), "status": r.status,
         "overall_outcome": r.overall_outcome, "trigger_type": r.trigger_type,
@@ -187,8 +199,9 @@ async def list_evaluations(
         "violation_count": r.violation_count, "needs_review_count": r.needs_review_count,
         "not_applicable_count": r.not_applicable_count, "error_count": r.error_count,
         "duration_ms": r.duration_ms, "created_at": r.created_at.isoformat(),
+        "call_started_at": call_started_at.isoformat(),
         "completed_at": r.completed_at.isoformat() if r.completed_at else None,
-    } for r in rows]
+    } for r, call_started_at in rows]
     return _page(items, int(total or 0), limit, offset)
 
 
